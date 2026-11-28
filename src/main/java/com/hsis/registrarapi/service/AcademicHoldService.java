@@ -25,14 +25,17 @@ public class AcademicHoldService {
     private final AcademicHoldRepository holdRepository;
     private final UserRepository userRepository;
     private final AuditLogService auditLogService;
+    private final NotificationService notificationService;
 
     public AcademicHoldService(
             AcademicHoldRepository holdRepository,
             UserRepository userRepository,
-            AuditLogService auditLogService) {
+            AuditLogService auditLogService,
+            NotificationService notificationService) {
         this.holdRepository = holdRepository;
         this.userRepository = userRepository;
         this.auditLogService = auditLogService;
+        this.notificationService = notificationService;
     }
 
     @Transactional
@@ -63,6 +66,14 @@ public class AcademicHoldService {
                 "Placed " + normalizedType + " hold on " + student.getEmail() + " by " + staffEmail
         );
 
+        notificationService.createNotification(
+                student,
+                normalizedType + " Hold Placed",
+                "A " + normalizedType.toLowerCase() + " hold was placed on your account ("
+                        + hold.getReason() + "). Course registration is restricted until resolved.",
+                "HOLD_ALERT"
+        );
+
         return toDto(saved);
     }
 
@@ -90,6 +101,14 @@ public class AcademicHoldService {
                 "ACADEMIC_HOLD_LIFTED",
                 "AcademicHold",
                 "Lifted " + hold.getHoldType() + " hold #" + holdId + " for " + hold.getStudent().getEmail()
+        );
+
+        notificationService.createNotification(
+                hold.getStudent(),
+                hold.getHoldType() + " Hold Lifted",
+                "Your " + hold.getHoldType().toLowerCase() + " hold has been resolved ("
+                        + saved.getResolutionNote() + ").",
+                "HOLD_ALERT"
         );
 
         return toDto(saved);
