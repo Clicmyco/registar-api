@@ -1,15 +1,19 @@
 package com.hsis.registrarapi.controller;
 
+import com.hsis.registrarapi.dto.ChangePasswordRequest;
+import com.hsis.registrarapi.dto.ForgotPasswordDto;
+import com.hsis.registrarapi.dto.ResetPasswordDto;
+import com.hsis.registrarapi.dto.UpdateProfileRequest;
+import com.hsis.registrarapi.dto.UserLoginDto;
 import com.hsis.registrarapi.dto.UserRegistrationDto;
 import com.hsis.registrarapi.entity.User;
 import com.hsis.registrarapi.service.UserService;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.*;
-import java.util.Map;
 
-import com.hsis.registrarapi.dto.ForgotPasswordDto;
-import com.hsis.registrarapi.dto.ResetPasswordDto;
-import com.hsis.registrarapi.dto.UserLoginDto;
+import java.util.Map;
 
 @RestController
 @RequestMapping("/api/auth")
@@ -17,23 +21,16 @@ public class AuthController {
 
     private final UserService userService;
 
-    // Dependency Injection: Hand the Waiter a connection to the Kitchen Manager
     public AuthController(UserService userService) {
         this.userService = userService;
     }
 
-    // This tells the Waiter to listen for POST requests at /api/auth/register
     @PostMapping("/register")
     public ResponseEntity<?> register(@RequestBody UserRegistrationDto registrationData) {
         try {
-            // Hand the DTO to the Service layer
             User savedUser = userService.registerUser(registrationData);
-            
-            // If successful, return a 200 OK HTTP Status and the saved user data
             return ResponseEntity.ok(savedUser);
-            
         } catch (RuntimeException e) {
-            // If the Service throws our "Email already exists" error, return a 400 Bad Request
             return ResponseEntity.badRequest().body(e.getMessage());
         }
     }
@@ -41,25 +38,20 @@ public class AuthController {
     @PostMapping("/login")
     public ResponseEntity<?> login(@RequestBody UserLoginDto loginData) {
         try {
-            // Get the generated token from the Service
             String token = userService.loginUser(loginData);
-            
-            // Package the token into a clean JSON response format: { "token": "eyJhb..." }
             return ResponseEntity.ok(Map.of("token", token));
-            
         } catch (RuntimeException e) {
-            // 401 Unauthorized is the correct HTTP status for failed logins
             return ResponseEntity.status(401).body(e.getMessage());
         }
     }
 
-   @PostMapping("/forgot-password")
+    @PostMapping("/forgot-password")
     public ResponseEntity<?> forgotPassword(@RequestBody ForgotPasswordDto request) {
         try {
             userService.requestPasswordReset(request.getEmail());
             return ResponseEntity.ok("A 6-digit confirmation code has been sent to your email.");
         } catch (RuntimeException e) {
-              e.printStackTrace();
+            e.printStackTrace();
             return ResponseEntity.badRequest().body(e.getMessage());
         }
     }
@@ -73,5 +65,39 @@ public class AuthController {
             return ResponseEntity.badRequest().body(e.getMessage());
         }
     }
-    
+
+    @GetMapping("/me")
+    @PreAuthorize("isAuthenticated()")
+    public ResponseEntity<?> getMyProfile(Authentication auth) {
+        try {
+            return ResponseEntity.ok(userService.getUserProfile(auth.getName()));
+        } catch (RuntimeException e) {
+            return ResponseEntity.badRequest().body(e.getMessage());
+        }
+    }
+
+    @PutMapping("/profile")
+    @PreAuthorize("isAuthenticated()")
+    public ResponseEntity<?> updateMyProfile(
+            @RequestBody UpdateProfileRequest request,
+            Authentication auth) {
+        try {
+            return ResponseEntity.ok(userService.updateUserProfile(auth.getName(), request));
+        } catch (RuntimeException e) {
+            return ResponseEntity.badRequest().body(e.getMessage());
+        }
+    }
+
+    @PutMapping("/change-password")
+    @PreAuthorize("isAuthenticated()")
+    public ResponseEntity<?> changeMyPassword(
+            @RequestBody ChangePasswordRequest request,
+            Authentication auth) {
+        try {
+            userService.changePassword(auth.getName(), request);
+            return ResponseEntity.ok(Map.of("message", "Password changed successfully."));
+        } catch (RuntimeException e) {
+            return ResponseEntity.badRequest().body(e.getMessage());
+        }
+    }
 }

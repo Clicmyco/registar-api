@@ -1,37 +1,47 @@
 package com.hsis.registrarapi.service;
+
+import com.hsis.registrarapi.dto.ChangePasswordRequest;
+import com.hsis.registrarapi.dto.UpdateProfileRequest;
+import com.hsis.registrarapi.dto.UserLoginDto;
+import com.hsis.registrarapi.dto.UserProfileDto;
+import com.hsis.registrarapi.dto.UserRegistrationDto;
+import com.hsis.registrarapi.entity.Role;
+import com.hsis.registrarapi.entity.User;
+import com.hsis.registrarapi.repository.RoleRepository;
+import com.hsis.registrarapi.repository.UserRepository;
+import com.hsis.registrarapi.security.JwtUtil;
+import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
 import java.security.SecureRandom;
 import java.time.LocalDateTime;
-import com.hsis.registrarapi.dto.UserRegistrationDto;
-//import com.hsis.registrarapi.entity.User;
-import com.hsis.registrarapi.dto.UserLoginDto; // NEW
-import com.hsis.registrarapi.security.JwtUtil; // NEW
-import com.hsis.registrarapi.repository.UserRepository;
-import com.hsis.registrarapi.repository.RoleRepository;
-import org.springframework.security.crypto.password.PasswordEncoder; // NEW
-import org.springframework.stereotype.Service;
-import com.hsis.registrarapi.entity.*;
 import java.util.List;
-import java.util.stream.Collectors;
 import java.util.Optional;
+import java.util.stream.Collectors;
 
 @Service
 public class UserService {
     private final JwtUtil jwtUtil;
     private final UserRepository userRepository;
     private final RoleRepository roleRepository;
-    private final PasswordEncoder passwordEncoder; // NEW TOOL
-    private final EmailService emailService;  
-    // NEW: Add PasswordEncoder to the constructor
-    public UserService(UserRepository userRepository, RoleRepository roleRepository, PasswordEncoder passwordEncoder ,JwtUtil jwtUtil ,EmailService emailService) {
+    private final PasswordEncoder passwordEncoder;
+    private final EmailService emailService;
+
+    public UserService(
+            UserRepository userRepository,
+            RoleRepository roleRepository,
+            PasswordEncoder passwordEncoder,
+            JwtUtil jwtUtil,
+            EmailService emailService) {
         this.userRepository = userRepository;
         this.roleRepository = roleRepository;
         this.passwordEncoder = passwordEncoder;
-        this.jwtUtil=jwtUtil;
-        this.emailService= emailService;
+        this.jwtUtil = jwtUtil;
+        this.emailService = emailService;
     }
 
     public User registerUser(UserRegistrationDto registrationData) {
-        
         Optional<User> existingUser = userRepository.findByEmail(registrationData.getEmail());
         if (existingUser.isPresent()) {
             throw new RuntimeException("A user with this email already exists!");
@@ -39,15 +49,10 @@ public class UserService {
 
         User newUser = new User();
         newUser.setEmail(registrationData.getEmail());
-        
-        // --- NEW: Hash the password before putting it in the entity! ---
+
         String scrambledPassword = passwordEncoder.encode(registrationData.getPassword());
         newUser.setPasswordHash(scrambledPassword);
-        
-        // --- NEW LOGIC: Role Assignment ---
-        
-        // 1. Try to find the "ROLE_STUDENT" in the database.
-        // 2. If it does not exist (orElseGet), create a new Role, name it, and save it.
+
         Role studentRole = roleRepository.findByName("ROLE_STUDENT")
                 .orElseGet(() -> {
                     Role newRole = new Role();
@@ -55,7 +60,6 @@ public class UserService {
                     return roleRepository.save(newRole);
                 });
 
-        // 3. Add this role into the User's secure Set (collection) of roles
         newUser.getRoles().add(studentRole);
 
         if (registrationData.getFirstName() == null || registrationData.getFirstName().isBlank() ||
@@ -68,43 +72,33 @@ public class UserService {
             registrationData.getMiddleName() != null ? registrationData.getMiddleName().trim() : ""
         );
         newUser.setLastName(registrationData.getLastName().trim());
-           
 
         return userRepository.save(newUser);
     }
 
-    // --- NEW METHOD: Login ---
     public String loginUser(UserLoginDto loginData) {
-        // 1. Find the user in the database
         User existingUser = userRepository.findByEmail(loginData.getEmail())
-                .orElseThrow(() -> new RuntimeException("Invalid email or password")); // Generic error
+                .orElseThrow(() -> new RuntimeException("Invalid email or password"));
 
-        // 2. Ask BCrypt to check if the typed password matches the database hash
         if (!passwordEncoder.matches(loginData.getPassword(), existingUser.getPasswordHash())) {
-            throw new RuntimeException("Invalid email or password"); // Generic error
+            throw new RuntimeException("Invalid email or password");
         }
 
         if (!existingUser.isActive()) {
-    throw new RuntimeException("Your account has been deactivated. Please contact an administrator.");
-}
+            throw new RuntimeException("Your account has been deactivated. Please contact an administrator.");
+        }
 
-        // Extract just the String names from the Role objects using a Java Stream
         List<String> roleNames = existingUser.getRoles().stream()
-                .map(Role::getName) // "Grab just the name variable from each Role"
-                .collect(Collectors.toList()); // "Package them into a List"
+                .map(Role::getName)
+                .collect(Collectors.toList());
 
-        
-
-        // 3. If they match, print the ID card!
-        return jwtUtil.generateToken(existingUser.getEmail() ,roleNames,existingUser.getFullName());
+        return jwtUtil.generateToken(existingUser.getEmail(), roleNames, existingUser.getFullName());
     }
- 
 
     public void requestPasswordReset(String email) {
         User existingUser = userRepository.findByEmail(email)
                 .orElseThrow(() -> new RuntimeException("No account found with that email address."));
 
-        // Generate a cryptographically secure 6-digit code (100000 to 999999)
         SecureRandom random = new SecureRandom();
         String code = String.valueOf(100000 + random.nextInt(900000));
 
@@ -131,13 +125,93 @@ public class UserService {
             throw new RuntimeException("New password must be at least 6 characters long.");
         }
 
-        // Hash the new password and clear the one-time code
         existingUser.setPasswordHash(passwordEncoder.encode(newPassword));
         existingUser.setResetCode(null);
         existingUser.setResetCodeExpiry(null);
         userRepository.save(existingUser);
     }
-    
 
+    @Transactional(readOnly = true)
+    public UserProfileDto getUserProfile(String email) {
+        User user = userRepository.findByEmail(email)
+                .orElseThrow(() -> new RuntimeException("User account not found."));
 
+        List<String> roleNames = user.getRoles().stream()
+                .map(Role::getName)
+                .toList();
+
+        return new UserProfileDto(
+                user.getId(),
+                user.getEmail(),
+                user.getFirstName(),
+                user.getMiddleName(),
+                user.getLastName(),
+                user.getFullName(),
+                roleNames,
+                null
+        );
+    }
+
+    @Transactional
+    public UserProfileDto updateUserProfile(String email, UpdateProfileRequest request) {
+        User user = userRepository.findByEmail(email)
+                .orElseThrow(() -> new RuntimeException("User account not found."));
+
+        if (request.firstName() == null || request.firstName().isBlank() ||
+            request.lastName() == null || request.lastName().isBlank()) {
+            throw new RuntimeException("First name and last name are required.");
+        }
+
+        user.setFirstName(request.firstName().trim());
+        user.setMiddleName(request.middleName() != null ? request.middleName().trim() : "");
+        user.setLastName(request.lastName().trim());
+
+        User saved = userRepository.save(user);
+
+        List<String> roleNames = saved.getRoles().stream()
+                .map(Role::getName)
+                .toList();
+
+        String refreshedToken = jwtUtil.generateToken(
+                saved.getEmail(),
+                roleNames,
+                saved.getFullName()
+        );
+
+        return new UserProfileDto(
+                saved.getId(),
+                saved.getEmail(),
+                saved.getFirstName(),
+                saved.getMiddleName(),
+                saved.getLastName(),
+                saved.getFullName(),
+                roleNames,
+                refreshedToken
+        );
+    }
+
+    @Transactional
+    public void changePassword(String email, ChangePasswordRequest request) {
+        User user = userRepository.findByEmail(email)
+                .orElseThrow(() -> new RuntimeException("User account not found."));
+
+        if (request.currentPassword() == null || request.currentPassword().isBlank()) {
+            throw new RuntimeException("Current password is required.");
+        }
+
+        if (!passwordEncoder.matches(request.currentPassword(), user.getPasswordHash())) {
+            throw new RuntimeException("Current password is incorrect.");
+        }
+
+        if (request.newPassword() == null || request.newPassword().length() < 6) {
+            throw new RuntimeException("New password must be at least 6 characters long.");
+        }
+
+        if (passwordEncoder.matches(request.newPassword(), user.getPasswordHash())) {
+            throw new RuntimeException("New password must be different from your current password.");
+        }
+
+        user.setPasswordHash(passwordEncoder.encode(request.newPassword()));
+        userRepository.save(user);
+    }
 }
