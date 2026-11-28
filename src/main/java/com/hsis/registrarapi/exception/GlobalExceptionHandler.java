@@ -93,6 +93,7 @@ public class GlobalExceptionHandler {
                 request.getRequestURI(),
                 null
         );
+        ex.printStackTrace();
         return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).body(body);
     }
 }
