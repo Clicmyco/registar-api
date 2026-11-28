@@ -15,7 +15,6 @@ import com.hsis.registrarapi.repository.UserRepository;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.Arrays;
@@ -51,6 +50,7 @@ public class EnrollmentService {
     private final CourseRepository courseRepository;
     private final AuditLogService auditLogService;
     private final AcademicHoldService academicHoldService;
+    private final NotificationService notificationService;
 
     public EnrollmentService(
             EnrollmentRepository enrollmentRepository,
@@ -58,13 +58,15 @@ public class EnrollmentService {
             CourseRepository courseRepository,
             AuditLogService auditLogService,
             AcademicTermRepository academicTermRepository,
-            AcademicHoldService academicHoldService) {
+            AcademicHoldService academicHoldService,
+            NotificationService notificationService) {
         this.enrollmentRepository = enrollmentRepository;
         this.userRepository = userRepository;
         this.courseRepository = courseRepository;
         this.auditLogService = auditLogService;
         this.academicTermRepository = academicTermRepository;
-        this.academicHoldService=academicHoldService;
+        this.academicHoldService = academicHoldService;
+        this.notificationService = notificationService;
     }
 
     @Transactional
@@ -72,7 +74,7 @@ public class EnrollmentService {
         User user = userRepository.findByEmail(email)
                 .orElseThrow(() -> new RuntimeException("User not found"));
 
-                academicHoldService.assertNoActiveHolds(user.getId());
+        academicHoldService.assertNoActiveHolds(user.getId());
 
         Course course = courseRepository.findById(courseId)
                 .orElseThrow(() -> new RuntimeException("Course not found"));
@@ -234,6 +236,14 @@ public class EnrollmentService {
                     "Enrollment",
                     "Approved " + enrollment.getUser().getEmail() + " for " + course.getCourseCode()
             );
+
+            notificationService.createNotification(
+                    enrollment.getUser(),
+                    "Enrollment Approved: " + course.getCourseCode(),
+                    "You are now officially enrolled in " + course.getCourseCode() + " (" + course.getTitle() + ")"
+                            + (cleanedNote != null ? " — Advisor note: " + cleanedNote : "."),
+                    "ENROLLMENT_UPDATE"
+            );
             return saved;
         } else {
             if (cleanedNote == null) {
@@ -251,6 +261,14 @@ public class EnrollmentService {
                     "Enrollment",
                     "Rejected " + enrollment.getUser().getEmail() + " for "
                             + enrollment.getCourse().getCourseCode() + " (" + cleanedNote + ")"
+            );
+
+            notificationService.createNotification(
+                    enrollment.getUser(),
+                    "Enrollment Declined: " + enrollment.getCourse().getCourseCode(),
+                    "Your enrollment request for " + enrollment.getCourse().getCourseCode()
+                            + " was declined. Reason: " + cleanedNote,
+                    "ENROLLMENT_UPDATE"
             );
 
             promoteNextFromWaitlist(enrollment.getCourse());
@@ -493,6 +511,14 @@ public class EnrollmentService {
                     "Enrollment",
                     "Auto-promoted " + nextInLine.getUser().getEmail()
                             + " from waitlist to PENDING_APPROVAL for " + course.getCourseCode()
+            );
+
+            notificationService.createNotification(
+                    nextInLine.getUser(),
+                    "Waitlist Seat Opened: " + course.getCourseCode(),
+                    "A seat became available in " + course.getCourseCode() + " (" + course.getTitle()
+                            + "). Your enrollment has been promoted from the waitlist to Pending Advisor Approval.",
+                    "WAITLIST_PROMOTED"
             );
         }
     }
