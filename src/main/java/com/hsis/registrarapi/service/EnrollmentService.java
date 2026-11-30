@@ -4,17 +4,24 @@ import com.hsis.registrarapi.dto.CourseRosterDto;
 import com.hsis.registrarapi.dto.EnrollmentResponseDto;
 import com.hsis.registrarapi.dto.PendingEnrollmentDto;
 import com.hsis.registrarapi.dto.TranscriptDto;
+import com.hsis.registrarapi.dto.TranscriptVerificationResponseDto;
 import com.hsis.registrarapi.entity.AcademicTerm;
 import com.hsis.registrarapi.entity.Course;
 import com.hsis.registrarapi.entity.Enrollment;
+import com.hsis.registrarapi.entity.TranscriptVerification;
 import com.hsis.registrarapi.entity.User;
 import com.hsis.registrarapi.repository.AcademicTermRepository;
 import com.hsis.registrarapi.repository.CourseRepository;
 import com.hsis.registrarapi.repository.EnrollmentRepository;
+import com.hsis.registrarapi.repository.TranscriptVerificationRepository;
 import com.hsis.registrarapi.repository.UserRepository;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.security.SecureRandom;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.Arrays;
@@ -43,6 +50,7 @@ public class EnrollmentService {
     );
 
     private static final int MAX_SEMESTER_CREDITS = 19;
+    private static final SecureRandom SECURE_RANDOM = new SecureRandom();
 
     private final AcademicTermRepository academicTermRepository;
     private final EnrollmentRepository enrollmentRepository;
@@ -51,6 +59,7 @@ public class EnrollmentService {
     private final AuditLogService auditLogService;
     private final AcademicHoldService academicHoldService;
     private final NotificationService notificationService;
+    private final TranscriptVerificationRepository transcriptVerificationRepository;
 
     public EnrollmentService(
             EnrollmentRepository enrollmentRepository,
@@ -59,7 +68,8 @@ public class EnrollmentService {
             AuditLogService auditLogService,
             AcademicTermRepository academicTermRepository,
             AcademicHoldService academicHoldService,
-            NotificationService notificationService) {
+            NotificationService notificationService,
+            TranscriptVerificationRepository transcriptVerificationRepository) {
         this.enrollmentRepository = enrollmentRepository;
         this.userRepository = userRepository;
         this.courseRepository = courseRepository;
@@ -67,6 +77,7 @@ public class EnrollmentService {
         this.academicTermRepository = academicTermRepository;
         this.academicHoldService = academicHoldService;
         this.notificationService = notificationService;
+        this.transcriptVerificationRepository = transcriptVerificationRepository;
     }
 
     @Transactional
@@ -424,18 +435,51 @@ public class EnrollmentService {
         assignGrade(enrollmentId, rawGrade);
     }
 
-    @Transactional(readOnly = true)
+    @Transactional
     public TranscriptDto getStudentTranscript(String email) {
         User student = userRepository.findByEmail(email)
                 .orElseThrow(() -> new RuntimeException("Student not found"));
         return buildTranscript(student);
     }
 
-    @Transactional(readOnly = true)
+    @Transactional
     public TranscriptDto getStudentTranscriptByUserId(Long userId) {
         User student = userRepository.findById(userId)
                 .orElseThrow(() -> new RuntimeException("Student not found"));
         return buildTranscript(student);
+    }
+
+    @Transactional(readOnly = true)
+    public TranscriptVerificationResponseDto verifyTranscriptCode(String rawCode) {
+        if (rawCode == null || rawCode.isBlank()) {
+            throw new RuntimeException("Please enter a transcript verification code.");
+        }
+
+        // Normalize spaces, en-dashes, em-dashes, or missing hyphens from PDF copy-paste
+        String compact = rawCode.trim().toUpperCase().replaceAll("[^A-Z0-9]", "");
+        String cleaned = compact.matches("^HSIS\\d{4}[A-Z0-9]{8}$")
+                ? compact.substring(0, 4) + "-" + compact.substring(4, 8) + "-" + compact.substring(8)
+                : rawCode.trim().toUpperCase();
+
+        TranscriptVerification record = transcriptVerificationRepository
+                .findByVerificationCodeIgnoreCase(cleaned)
+                .orElseThrow(() -> new RuntimeException(
+                        "Verification failed: No official transcript matches code \"" + cleaned + "\"."
+                ));
+
+        return new TranscriptVerificationResponseDto(
+                true,
+                record.getVerificationCode(),
+                "HSIS University Office of the Registrar",
+                record.getStudentName(),
+                record.getStudentId(),
+                record.getAttemptedCredits(),
+                record.getEarnedCredits(),
+                record.getCumulativeGpa(),
+                record.getAcademicStanding(),
+                record.getCourseCount(),
+                record.getIssuedAt()
+        );
     }
 
     private TranscriptDto buildTranscript(User student) {
@@ -445,7 +489,7 @@ public class EnrollmentService {
                 .toList();
 
         int attemptedCredits = 0;
-        int earnedCredits = 0;
+         int earnedCredits = 0;
         double totalQualityPoints = 0.0;
 
         for (EnrollmentResponseDto item : records) {
@@ -476,6 +520,39 @@ public class EnrollmentService {
             standing = "Academic Probation";
         }
 
+        String displayName = (student.getFullName() != null && !student.getFullName().isBlank())
+                ? student.getFullName()
+                : student.getEmail();
+
+        String snapshotHash = computeTranscriptHash(
+                student.getId(),
+                displayName,
+                attemptedCredits,
+                earnedCredits,
+                cumulativeGpa,
+                standing,
+                records
+        );
+        final int finalAttemptedCredits = attemptedCredits;
+        final int finalEarnedCredits = earnedCredits;
+
+        TranscriptVerification verification = transcriptVerificationRepository
+                .findTopByStudentIdAndSnapshotHashOrderByIssuedAtDesc(student.getId(), snapshotHash)
+                .orElseGet(() -> transcriptVerificationRepository.save(
+                        new TranscriptVerification(
+                                generateUniqueVerificationCode(),
+                                student.getId(),
+                                displayName,
+                                student.getEmail(),
+                                finalAttemptedCredits,
+                                finalEarnedCredits,
+                                cumulativeGpa,
+                                standing,
+                                records.size(),
+                                snapshotHash
+                        )
+                ));
+
         return new TranscriptDto(
                 student.getId(),
                 student.getFullName(),
@@ -485,9 +562,60 @@ public class EnrollmentService {
                 Math.round(totalQualityPoints * 100.0) / 100.0,
                 cumulativeGpa,
                 standing,
-                LocalDateTime.now(),
+                verification.getIssuedAt(),
+                verification.getVerificationCode(),
                 records
         );
+    }
+
+    private String computeTranscriptHash(
+            Long studentId,
+            String studentName,
+            int attemptedCredits,
+            int earnedCredits,
+            double cumulativeGpa,
+            String standing,
+            List<EnrollmentResponseDto> records) {
+        StringBuilder raw = new StringBuilder()
+                .append(studentId).append('|')
+                .append(studentName).append('|')
+                .append(attemptedCredits).append('|')
+                .append(earnedCredits).append('|')
+                .append(cumulativeGpa).append('|')
+                .append(standing);
+
+        for (EnrollmentResponseDto r : records) {
+            raw.append('|')
+               .append(r.getCourseCode()).append(':')
+               .append(r.getCredits()).append(':')
+               .append(r.getGrade() != null ? r.getGrade() : "IP");
+        }
+
+        try {
+            MessageDigest digest = MessageDigest.getInstance("SHA-256");
+            byte[] hash = digest.digest(raw.toString().getBytes(StandardCharsets.UTF_8));
+            StringBuilder hex = new StringBuilder(hash.length * 2);
+            for (byte b : hash) {
+                hex.append(String.format("%02x", b));
+            }
+            return hex.toString();
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException("SHA-256 unavailable", e);
+        }
+    }
+
+    private String generateUniqueVerificationCode() {
+        String chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+        int year = LocalDate.now().getYear();
+        String code;
+        do {
+            StringBuilder suffix = new StringBuilder(8);
+            for (int i = 0; i < 8; i++) {
+                suffix.append(chars.charAt(SECURE_RANDOM.nextInt(chars.length())));
+            }
+            code = "HSIS-" + year + "-" + suffix;
+        } while (transcriptVerificationRepository.findByVerificationCodeIgnoreCase(code).isPresent());
+        return code;
     }
 
     private void promoteNextFromWaitlist(Course course) {

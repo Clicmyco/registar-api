@@ -13,5 +13,6 @@ public record TranscriptDto(
         double cumulativeGpa,
         String academicStanding,
         LocalDateTime generatedAt,
+        String verificationCode,
         List<EnrollmentResponseDto> records
 ) {}

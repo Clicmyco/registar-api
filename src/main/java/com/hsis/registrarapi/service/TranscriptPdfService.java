@@ -64,6 +64,10 @@ public class TranscriptPdfService {
             Font cellBoldFont = FontFactory.getFont(FontFactory.HELVETICA_BOLD, 9, indigoHeader);
             Font footerFont = FontFactory.getFont(FontFactory.HELVETICA_OBLIQUE, 8, mutedText);
 
+            String verificationCode = transcript.verificationCode() != null
+                    ? transcript.verificationCode()
+                    : "UNVERIFIED";
+
             // 1. University Header Banner
             PdfPTable bannerTable = new PdfPTable(1);
             bannerTable.setWidthPercentage(100);
@@ -78,7 +82,10 @@ public class TranscriptPdfService {
 
             LocalDateTime timestamp = transcript.generatedAt() != null ? transcript.generatedAt() : LocalDateTime.now();
             String issuedDate = timestamp.format(DateTimeFormatter.ofPattern("MMMM dd, yyyy 'at' HH:mm"));
-            Paragraph sub = new Paragraph("OFFICIAL ACADEMIC TRANSCRIPT  |  Issued: " + issuedDate, docSubtitleFont);
+            Paragraph sub = new Paragraph(
+                    "OFFICIAL ACADEMIC TRANSCRIPT  |  Issued: " + issuedDate + "  |  Verification ID: " + verificationCode,
+                    docSubtitleFont
+            );
             bannerCell.addElement(sub);
 
             bannerTable.addCell(bannerCell);
@@ -189,7 +196,8 @@ public class TranscriptPdfService {
 
             // 4. Official Verification Footer
             Paragraph footer = new Paragraph(
-                    "END OF OFFICIAL TRANSCRIPT  •  Generated electronically by the HSIS University Registrar Portal.",
+                    "END OF OFFICIAL TRANSCRIPT  •  Verification Code: " + verificationCode
+                            + "  •  Validate authenticity via the HSIS Registrar Transcript Verifier.",
                     footerFont
             );
             footer.setAlignment(Element.ALIGN_CENTER);
