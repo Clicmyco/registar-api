@@ -1,11 +1,15 @@
 package com.hsis.registrarapi.controller;
 
 import com.hsis.registrarapi.dto.AcademicHoldDto;
+import com.hsis.registrarapi.dto.HoldClearanceRequestDto;
 import com.hsis.registrarapi.dto.PlaceHoldRequestDto;
+import com.hsis.registrarapi.dto.ResolveClearanceRequestDto;
 import com.hsis.registrarapi.dto.StudentLookupDto;
+import com.hsis.registrarapi.dto.SubmitClearanceRequestDto;
 import com.hsis.registrarapi.dto.TranscriptDto;
 import com.hsis.registrarapi.service.AcademicHoldService;
 import com.hsis.registrarapi.service.EnrollmentService;
+import com.hsis.registrarapi.service.HoldClearanceService;
 import jakarta.validation.Valid;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -21,12 +25,15 @@ public class AcademicHoldController {
 
     private final AcademicHoldService academicHoldService;
     private final EnrollmentService enrollmentService;
+    private final HoldClearanceService holdClearanceService;
 
     public AcademicHoldController(
             AcademicHoldService academicHoldService,
-            EnrollmentService enrollmentService) {
+            EnrollmentService enrollmentService,
+            HoldClearanceService holdClearanceService) {
         this.academicHoldService = academicHoldService;
         this.enrollmentService = enrollmentService;
+        this.holdClearanceService = holdClearanceService;
     }
 
     @GetMapping("/my-holds")
@@ -76,5 +83,41 @@ public class AcademicHoldController {
             Principal principal) {
         String note = body != null ? body.get("resolutionNote") : null;
         return ResponseEntity.ok(academicHoldService.liftHold(holdId, note, principal.getName()));
+    }
+
+    // --- Student Hold Clearance Requests (v3.4) ---
+
+    @PostMapping("/clearance")
+    @PreAuthorize("hasRole('STUDENT')")
+    public ResponseEntity<HoldClearanceRequestDto> submitClearanceRequest(
+            @Valid @RequestBody SubmitClearanceRequestDto request,
+            Principal principal) {
+        return ResponseEntity.ok(
+                holdClearanceService.submitClearanceRequest(request, principal.getName())
+        );
+    }
+
+    @GetMapping("/clearance/my")
+    @PreAuthorize("hasRole('STUDENT')")
+    public ResponseEntity<List<HoldClearanceRequestDto>> getMyClearanceRequests(Principal principal) {
+        return ResponseEntity.ok(holdClearanceService.getMyClearanceRequests(principal.getName()));
+    }
+
+    @GetMapping("/clearance")
+    @PreAuthorize("hasAnyRole('ADMIN', 'REGISTRAR', 'ADVISOR')")
+    public ResponseEntity<List<HoldClearanceRequestDto>> getAllClearanceRequests(
+            @RequestParam(required = false) String status) {
+        return ResponseEntity.ok(holdClearanceService.getClearanceRequests(status));
+    }
+
+    @PatchMapping("/clearance/{requestId}/resolve")
+    @PreAuthorize("hasAnyRole('ADMIN', 'REGISTRAR', 'ADVISOR')")
+    public ResponseEntity<HoldClearanceRequestDto> resolveClearanceRequest(
+            @PathVariable Long requestId,
+            @Valid @RequestBody ResolveClearanceRequestDto request,
+            Principal principal) {
+        return ResponseEntity.ok(
+                holdClearanceService.resolveClearanceRequest(requestId, request, principal.getName())
+        );
     }
 }

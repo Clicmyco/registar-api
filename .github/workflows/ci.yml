@@ -51,3 +51,14 @@ jobs:
 
       - name: Package Spring Boot JAR
         run: ./mvnw package -DskipTests
+        
+      - name: Upload JUnit Test Reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: junit-surefire-reports
+          path: target/surefire-reports/
+
+      - name: Verify Backend Docker Image
+        if: hashFiles('Dockerfile') != ''
+        run: docker build -t hsis-registrarapi:ci .
