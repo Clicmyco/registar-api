@@ -2,16 +2,19 @@ package com.hsis.registrarapi.controller;
 
 import com.hsis.registrarapi.dto.CourseDto;
 import com.hsis.registrarapi.dto.CourseResponseDto;
+import com.hsis.registrarapi.dto.SectionAnnouncementRequestDto;
 import com.hsis.registrarapi.entity.Course;
 import com.hsis.registrarapi.service.CourseService;
-
 import jakarta.validation.Valid;
-
+import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.*;
 
+import java.security.Principal;
 import java.util.List;
+import java.util.Map;
 
 @RestController
 @RequestMapping("/api/courses")
@@ -25,12 +28,10 @@ public class CourseController {
 
     @PreAuthorize("hasAnyRole('ADMIN','REGISTRAR')")
     @PostMapping
-   
-    
-public ResponseEntity<Course> createCourse(@Valid @RequestBody CourseDto courseData) {
-    Course savedCourse = courseService.createCourse(courseData);
-    return ResponseEntity.ok(savedCourse);
-}
+    public ResponseEntity<Course> createCourse(@Valid @RequestBody CourseDto courseData) {
+        Course savedCourse = courseService.createCourse(courseData);
+        return ResponseEntity.ok(savedCourse);
+    }
 
     @PreAuthorize("hasAnyRole('STUDENT', 'ADMIN', 'REGISTRAR', 'ADVISOR')")
     @GetMapping
@@ -41,17 +42,49 @@ public ResponseEntity<Course> createCourse(@Valid @RequestBody CourseDto courseD
     }
 
     @GetMapping("/my-teaching")
- @PreAuthorize("hasAnyRole('INSTRUCTOR', 'ADMIN', 'REGISTRAR')")
- public ResponseEntity<List<CourseResponseDto>> getMyTeachingCourses(java.security.Principal principal) {
-     return ResponseEntity.ok(courseService.getCoursesByInstructor(principal.getName()));
- }
+    @PreAuthorize("hasAnyRole('INSTRUCTOR', 'ADMIN', 'REGISTRAR')")
+    public ResponseEntity<List<CourseResponseDto>> getMyTeachingCourses(Principal principal) {
+        return ResponseEntity.ok(courseService.getCoursesByInstructor(principal.getName()));
+    }
 
- @PutMapping("/{courseId}/instructor")
- @PreAuthorize("hasAnyRole('ADMIN', 'REGISTRAR')")
- public ResponseEntity<CourseResponseDto> assignInstructor(
-         @PathVariable Long courseId,
-         @RequestBody(required = false) java.util.Map<String, Long> body) {
-     Long instructorId = (body != null) ? body.get("instructorId") : null;
-     return ResponseEntity.ok(courseService.assignInstructor(courseId, instructorId));
- }
+    @PutMapping("/{courseId}/instructor")
+    @PreAuthorize("hasAnyRole('ADMIN', 'REGISTRAR')")
+    public ResponseEntity<CourseResponseDto> assignInstructor(
+            @PathVariable Long courseId,
+            @RequestBody(required = false) Map<String, Long> body) {
+        Long instructorId = (body != null) ? body.get("instructorId") : null;
+        return ResponseEntity.ok(courseService.assignInstructor(courseId, instructorId));
+    }
+
+    @PostMapping("/{courseId}/announcements")
+    @PreAuthorize("hasAnyRole('INSTRUCTOR', 'ADMIN', 'REGISTRAR')")
+    public ResponseEntity<?> sendSectionAnnouncement(
+            @PathVariable Long courseId,
+            @Valid @RequestBody SectionAnnouncementRequestDto request,
+            Authentication authentication) {
+        try {
+            boolean isAdminOrRegistrar = authentication != null
+                    && authentication.getAuthorities().stream().anyMatch(a ->
+                            "ROLE_ADMIN".equals(a.getAuthority())
+                                    || "ROLE_REGISTRAR".equals(a.getAuthority()));
+
+            int recipientCount = courseService.sendSectionAnnouncement(
+                    courseId,
+                    request.subject(),
+                    request.message(),
+                    authentication.getName(),
+                    isAdminOrRegistrar
+            );
+
+            return ResponseEntity.ok(Map.of(
+                    "recipientCount", recipientCount,
+                    "message", "Announcement sent to " + recipientCount + " enrolled student(s)."
+            ));
+        } catch (RuntimeException e) {
+            if (e.getMessage() != null && e.getMessage().startsWith("Access denied")) {
+                return ResponseEntity.status(HttpStatus.FORBIDDEN).body(e.getMessage());
+            }
+            return ResponseEntity.badRequest().body(e.getMessage());
+        }
+    }
 }

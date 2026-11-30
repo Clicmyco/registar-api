@@ -4,6 +4,7 @@ import com.hsis.registrarapi.dto.CourseDto;
 import com.hsis.registrarapi.dto.CourseResponseDto;
 import com.hsis.registrarapi.entity.AcademicTerm;
 import com.hsis.registrarapi.entity.Course;
+import com.hsis.registrarapi.entity.Enrollment;
 import com.hsis.registrarapi.entity.User;
 import com.hsis.registrarapi.repository.AcademicTermRepository;
 import com.hsis.registrarapi.repository.CourseRepository;
@@ -24,18 +25,21 @@ public class CourseService {
     private final EnrollmentRepository enrollmentRepository;
     private final AcademicTermRepository academicTermRepository;
     private final UserRepository userRepository;
+    private final NotificationService notificationService;
 
     public CourseService(
             CourseRepository courseRepository,
             EnrollmentRepository enrollmentRepository,
             AuditLogService auditLogService,
             AcademicTermRepository academicTermRepository,
-            UserRepository userRepository) {
+            UserRepository userRepository,
+            NotificationService notificationService) {
         this.courseRepository = courseRepository;
         this.enrollmentRepository = enrollmentRepository;
         this.auditLogService = auditLogService;
         this.academicTermRepository = academicTermRepository;
         this.userRepository = userRepository;
+        this.notificationService = notificationService;
     }
 
     @Transactional
@@ -140,6 +144,58 @@ public class CourseService {
                 "Assigned " + instructor.getEmail() + " to teach " + saved.getCourseCode()
         );
         return mapToResponseDto(saved);
+    }
+
+    @Transactional
+    public int sendSectionAnnouncement(
+            Long courseId,
+            String subject,
+            String message,
+            String senderEmail,
+            boolean isAdminOrRegistrar) {
+        Course course = courseRepository.findById(courseId)
+                .orElseThrow(() -> new RuntimeException("Course not found."));
+
+        boolean isAssignedInstructor = course.getInstructor() != null
+                && course.getInstructor().getEmail() != null
+                && course.getInstructor().getEmail().equalsIgnoreCase(senderEmail);
+
+        if (!isAdminOrRegistrar && !isAssignedInstructor) {
+            throw new RuntimeException(
+                    "Access denied: You are not the assigned instructor for " + course.getCourseCode() + "."
+            );
+        }
+
+        List<Enrollment> enrolledStudents = enrollmentRepository
+                .findByCourseIdAndStatusOrderByEnrollmentDateAsc(courseId, "ENROLLED");
+
+        if (enrolledStudents.isEmpty()) {
+            throw new RuntimeException(
+                    "No actively enrolled students in " + course.getCourseCode() + " to notify."
+            );
+        }
+
+        String cleanSubject = subject.trim();
+        String cleanMessage = message.trim();
+        String notificationTitle = "[" + course.getCourseCode() + "] " + cleanSubject;
+
+        for (Enrollment enrollment : enrolledStudents) {
+            notificationService.createNotification(
+                    enrollment.getUser(),
+                    notificationTitle,
+                    cleanMessage,
+                    "ANNOUNCEMENT"
+            );
+        }
+
+        auditLogService.log(
+                "SECTION_ANNOUNCEMENT_SENT",
+                "Course",
+                "Sent announcement \"" + cleanSubject + "\" to " + enrolledStudents.size()
+                        + " enrolled student(s) in " + course.getCourseCode()
+        );
+
+        return enrolledStudents.size();
     }
 
     private CourseResponseDto mapToResponseDto(Course course) {
