@@ -4,22 +4,19 @@ import com.hsis.registrarapi.dto.TranscriptDto;
 import com.hsis.registrarapi.entity.AcademicTerm;
 import com.hsis.registrarapi.entity.Course;
 import com.hsis.registrarapi.entity.Enrollment;
+import com.hsis.registrarapi.entity.TranscriptVerification;
 import com.hsis.registrarapi.entity.User;
 import com.hsis.registrarapi.repository.AcademicTermRepository;
 import com.hsis.registrarapi.repository.CourseRepository;
 import com.hsis.registrarapi.repository.EnrollmentRepository;
+import com.hsis.registrarapi.repository.TranscriptVerificationRepository;
 import com.hsis.registrarapi.repository.UserRepository;
-
-import org.checkerframework.checker.units.qual.m;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
-import com.hsis.registrarapi.service.AcademicHoldService;
-
-
 
 import java.time.LocalDate;
 import java.time.LocalTime;
@@ -52,6 +49,12 @@ class EnrollmentServiceTest {
 
     @Mock
     private AcademicHoldService academicHoldService;
+
+    @Mock
+    private NotificationService notificationService;
+
+    @Mock
+    private TranscriptVerificationRepository transcriptVerificationRepository;
 
     @InjectMocks
     private EnrollmentService enrollmentService;
@@ -257,6 +260,12 @@ class EnrollmentServiceTest {
         assertEquals("PENDING_APPROVAL", waitlistedEnrollment.getStatus());
         assertEquals("Auto-promoted from waitlist", waitlistedEnrollment.getAdvisorNote());
         verify(enrollmentRepository, times(2)).save(any(Enrollment.class));
+        verify(notificationService).createNotification(
+                eq(waitlistedStudent),
+                anyString(),
+                anyString(),
+                eq("WAITLIST_PROMOTED")
+        );
     }
 
     @Test
@@ -282,6 +291,8 @@ class EnrollmentServiceTest {
 
         when(userRepository.findByEmail(student.getEmail())).thenReturn(Optional.of(student));
         when(enrollmentRepository.findByUserId(student.getId())).thenReturn(graded);
+        when(transcriptVerificationRepository.save(any(TranscriptVerification.class)))
+                .thenAnswer(inv -> inv.getArgument(0));
 
         TranscriptDto transcript = enrollmentService.getStudentTranscript(student.getEmail());
 
@@ -289,5 +300,6 @@ class EnrollmentServiceTest {
         assertEquals(12, transcript.earnedCredits());
         assertEquals(3.81, transcript.cumulativeGpa());
         assertEquals("Dean's List", transcript.academicStanding());
+        assertNotNull(transcript.verificationCode());
     }
 }
