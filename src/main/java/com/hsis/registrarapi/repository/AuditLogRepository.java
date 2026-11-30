@@ -7,4 +7,5 @@ import java.util.List;
 
 public interface AuditLogRepository extends JpaRepository<AuditLog, Long> {
     List<AuditLog> findTop100ByOrderByTimestampDesc();
+    List<AuditLog> findTop250ByOrderByTimestampDesc();
 }
