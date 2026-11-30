@@ -8,13 +8,17 @@ import com.hsis.registrarapi.dto.TranscriptVerificationResponseDto;
 import com.hsis.registrarapi.entity.AcademicTerm;
 import com.hsis.registrarapi.entity.Course;
 import com.hsis.registrarapi.entity.Enrollment;
+import com.hsis.registrarapi.entity.GraduationPetition;
 import com.hsis.registrarapi.entity.TranscriptVerification;
 import com.hsis.registrarapi.entity.User;
 import com.hsis.registrarapi.repository.AcademicTermRepository;
+import com.hsis.registrarapi.repository.CourseOverridePetitionRepository;
 import com.hsis.registrarapi.repository.CourseRepository;
 import com.hsis.registrarapi.repository.EnrollmentRepository;
+import com.hsis.registrarapi.repository.GraduationPetitionRepository;
 import com.hsis.registrarapi.repository.TranscriptVerificationRepository;
 import com.hsis.registrarapi.repository.UserRepository;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -30,8 +34,6 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.stream.Collectors;
-import com.hsis.registrarapi.repository.CourseOverridePetitionRepository;
-
 
 @Service
 public class EnrollmentService {
@@ -63,6 +65,7 @@ public class EnrollmentService {
     private final NotificationService notificationService;
     private final TranscriptVerificationRepository transcriptVerificationRepository;
     private final CourseOverridePetitionRepository courseOverridePetitionRepository;
+    private final GraduationPetitionRepository graduationPetitionRepository;
 
     public EnrollmentService(
             EnrollmentRepository enrollmentRepository,
@@ -74,6 +77,32 @@ public class EnrollmentService {
             NotificationService notificationService,
             TranscriptVerificationRepository transcriptVerificationRepository,
             CourseOverridePetitionRepository courseOverridePetitionRepository) {
+        this(
+                enrollmentRepository,
+                userRepository,
+                courseRepository,
+                auditLogService,
+                academicTermRepository,
+                academicHoldService,
+                notificationService,
+                transcriptVerificationRepository,
+                courseOverridePetitionRepository,
+                null
+        );
+    }
+
+    @Autowired
+    public EnrollmentService(
+            EnrollmentRepository enrollmentRepository,
+            UserRepository userRepository,
+            CourseRepository courseRepository,
+            AuditLogService auditLogService,
+            AcademicTermRepository academicTermRepository,
+            AcademicHoldService academicHoldService,
+            NotificationService notificationService,
+            TranscriptVerificationRepository transcriptVerificationRepository,
+            CourseOverridePetitionRepository courseOverridePetitionRepository,
+            GraduationPetitionRepository graduationPetitionRepository) {
         this.enrollmentRepository = enrollmentRepository;
         this.userRepository = userRepository;
         this.courseRepository = courseRepository;
@@ -82,7 +111,8 @@ public class EnrollmentService {
         this.academicHoldService = academicHoldService;
         this.notificationService = notificationService;
         this.transcriptVerificationRepository = transcriptVerificationRepository;
-        this.courseOverridePetitionRepository=courseOverridePetitionRepository;
+        this.courseOverridePetitionRepository = courseOverridePetitionRepository;
+        this.graduationPetitionRepository = graduationPetitionRepository;
     }
 
     @Transactional
@@ -124,54 +154,54 @@ public class EnrollmentService {
         }
 
         // 2a. Enforce semester credit limit (19 default, or higher if CREDIT_OVERLOAD approved)
-     Long targetTermId = targetTerm != null ? targetTerm.getId() : null;
-     int effectiveMaxCredits = getEffectiveSemesterCreditLimit(user.getId(), targetTermId);
+        Long targetTermId = targetTerm != null ? targetTerm.getId() : null;
+        int effectiveMaxCredits = getEffectiveSemesterCreditLimit(user.getId(), targetTermId);
 
-     int currentCredits = enrollmentRepository.findByUserId(user.getId()).stream()
-             .filter(e -> "ENROLLED".equalsIgnoreCase(e.getStatus())
-                       || "PENDING_APPROVAL".equalsIgnoreCase(e.getStatus())
-                       || "WAITLISTED".equalsIgnoreCase(e.getStatus()))
-             .filter(e -> {
-                 if (targetTermId == null) return true;
-                 AcademicTerm eTerm = e.getCourse().getTerm();
-                 return eTerm == null || targetTermId.equals(eTerm.getId());
-             })
-             .mapToInt(e -> e.getCourse().getCredits())
-             .sum();
+        int currentCredits = enrollmentRepository.findByUserId(user.getId()).stream()
+                .filter(e -> "ENROLLED".equalsIgnoreCase(e.getStatus())
+                          || "PENDING_APPROVAL".equalsIgnoreCase(e.getStatus())
+                          || "WAITLISTED".equalsIgnoreCase(e.getStatus()))
+                .filter(e -> {
+                    if (targetTermId == null) return true;
+                    AcademicTerm eTerm = e.getCourse().getTerm();
+                    return eTerm == null || targetTermId.equals(eTerm.getId());
+                })
+                .mapToInt(e -> e.getCourse().getCredits())
+                .sum();
 
-     if (currentCredits + course.getCredits() > effectiveMaxCredits) {
-         throw new RuntimeException(
-                 "Credit limit exceeded: You currently have " + currentCredits
-                 + " enrolled/pending/waitlisted credits"
-                 + (targetTerm != null ? " in " + targetTerm.getName() : "")
-                 + ". Adding " + course.getCourseCode() + " (" + course.getCredits()
-                 + " Cr) would exceed your " + effectiveMaxCredits + "-credit limit."
-         );
-     }
+        if (currentCredits + course.getCredits() > effectiveMaxCredits) {
+            throw new RuntimeException(
+                    "Credit limit exceeded: You currently have " + currentCredits
+                    + " enrolled/pending/waitlisted credits"
+                    + (targetTerm != null ? " in " + targetTerm.getName() : "")
+                    + ". Adding " + course.getCourseCode() + " (" + course.getCredits()
+                    + " Cr) would exceed your " + effectiveMaxCredits + "-credit limit."
+            );
+        }
 
-     // 2b. Enforce course prerequisite unless an approved PREREQUISITE_WAIVER exists
-     Course prerequisite = course.getPrerequisite();
-     if (prerequisite != null) {
-         boolean passedPrerequisite = enrollmentRepository
-                 .findByUserIdAndCourseId(user.getId(), prerequisite.getId())
-                 .map(e -> "ENROLLED".equalsIgnoreCase(e.getStatus())
-                         && e.getGrade() != null
-                         && !"F".equalsIgnoreCase(e.getGrade()))
-                 .orElse(false);
+        // 2b. Enforce course prerequisite unless an approved PREREQUISITE_WAIVER exists
+        Course prerequisite = course.getPrerequisite();
+        if (prerequisite != null) {
+            boolean passedPrerequisite = enrollmentRepository
+                    .findByUserIdAndCourseId(user.getId(), prerequisite.getId())
+                    .map(e -> "ENROLLED".equalsIgnoreCase(e.getStatus())
+                            && e.getGrade() != null
+                            && !"F".equalsIgnoreCase(e.getGrade()))
+                    .orElse(false);
 
-         boolean hasApprovedWaiver = courseOverridePetitionRepository != null
-                 && courseOverridePetitionRepository.existsByStudentIdAndCourseIdAndPetitionTypeAndStatus(
-                         user.getId(), course.getId(), "PREREQUISITE_WAIVER", "APPROVED"
-                 );
+            boolean hasApprovedWaiver = courseOverridePetitionRepository != null
+                    && courseOverridePetitionRepository.existsByStudentIdAndCourseIdAndPetitionTypeAndStatus(
+                            user.getId(), course.getId(), "PREREQUISITE_WAIVER", "APPROVED"
+                    );
 
-         if (!passedPrerequisite && !hasApprovedWaiver) {
-             throw new RuntimeException(
-                     "Prerequisite required: You must complete and pass "
-                     + prerequisite.getCourseCode() + " (" + prerequisite.getTitle()
-                     + ") before requesting " + course.getCourseCode() + "."
-             );
-         }
-     }
+            if (!passedPrerequisite && !hasApprovedWaiver) {
+                throw new RuntimeException(
+                        "Prerequisite required: You must complete and pass "
+                        + prerequisite.getCourseCode() + " (" + prerequisite.getTitle()
+                        + ") before requesting " + course.getCourseCode() + "."
+                );
+            }
+        }
 
         // 2c. Enforce schedule overlap check across enrolled, pending, and waitlisted courses
         validateNoTimeConflict(user, course, targetTerm);
@@ -490,7 +520,11 @@ public class EnrollmentService {
                 record.getCumulativeGpa(),
                 record.getAcademicStanding(),
                 record.getCourseCount(),
-                record.getIssuedAt()
+                record.getIssuedAt(),
+                record.getConferredProgramCode(),
+                record.getConferredProgramName(),
+                record.getConferredDiplomaName(),
+                record.getConferredAt()
         );
     }
 
@@ -501,7 +535,7 @@ public class EnrollmentService {
                 .toList();
 
         int attemptedCredits = 0;
-         int earnedCredits = 0;
+        int earnedCredits = 0;
         double totalQualityPoints = 0.0;
 
         for (EnrollmentResponseDto item : records) {
@@ -532,6 +566,17 @@ public class EnrollmentService {
             standing = "Academic Probation";
         }
 
+        GraduationPetition conferred = graduationPetitionRepository != null
+                ? graduationPetitionRepository
+                        .findTopByStudentIdAndStatusOrderByConferredAtDesc(student.getId(), "CONFERRED")
+                        .orElse(null)
+                : null;
+
+        String conferredProgramCode = conferred != null ? conferred.getProgramCode() : null;
+        String conferredProgramName = conferred != null ? conferred.getProgramName() : null;
+        String conferredDiplomaName = conferred != null ? conferred.getDiplomaName() : null;
+        LocalDateTime conferredAt = conferred != null ? conferred.getConferredAt() : null;
+
         String displayName = (student.getFullName() != null && !student.getFullName().isBlank())
                 ? student.getFullName()
                 : student.getEmail();
@@ -543,27 +588,35 @@ public class EnrollmentService {
                 earnedCredits,
                 cumulativeGpa,
                 standing,
-                records
+                records,
+                conferredProgramCode,
+                conferredDiplomaName,
+                conferredAt
         );
         final int finalAttemptedCredits = attemptedCredits;
         final int finalEarnedCredits = earnedCredits;
 
         TranscriptVerification verification = transcriptVerificationRepository
                 .findTopByStudentIdAndSnapshotHashOrderByIssuedAtDesc(student.getId(), snapshotHash)
-                .orElseGet(() -> transcriptVerificationRepository.save(
-                        new TranscriptVerification(
-                                generateUniqueVerificationCode(),
-                                student.getId(),
-                                displayName,
-                                student.getEmail(),
-                                finalAttemptedCredits,
-                                finalEarnedCredits,
-                                cumulativeGpa,
-                                standing,
-                                records.size(),
-                                snapshotHash
-                        )
-                ));
+                .orElseGet(() -> {
+                    TranscriptVerification tv = new TranscriptVerification(
+                            generateUniqueVerificationCode(),
+                            student.getId(),
+                            displayName,
+                            student.getEmail(),
+                            finalAttemptedCredits,
+                            finalEarnedCredits,
+                            cumulativeGpa,
+                            standing,
+                            records.size(),
+                            snapshotHash
+                    );
+                    tv.setConferredProgramCode(conferredProgramCode);
+                    tv.setConferredProgramName(conferredProgramName);
+                    tv.setConferredDiplomaName(conferredDiplomaName);
+                    tv.setConferredAt(conferredAt);
+                    return transcriptVerificationRepository.save(tv);
+                });
 
         return new TranscriptDto(
                 student.getId(),
@@ -576,7 +629,11 @@ public class EnrollmentService {
                 standing,
                 verification.getIssuedAt(),
                 verification.getVerificationCode(),
-                records
+                records,
+                conferredProgramCode,
+                conferredProgramName,
+                conferredDiplomaName,
+                conferredAt
         );
     }
 
@@ -587,7 +644,10 @@ public class EnrollmentService {
             int earnedCredits,
             double cumulativeGpa,
             String standing,
-            List<EnrollmentResponseDto> records) {
+            List<EnrollmentResponseDto> records,
+            String conferredProgramCode,
+            String conferredDiplomaName,
+            LocalDateTime conferredAt) {
         StringBuilder raw = new StringBuilder()
                 .append(studentId).append('|')
                 .append(studentName).append('|')
@@ -601,6 +661,13 @@ public class EnrollmentService {
                .append(r.getCourseCode()).append(':')
                .append(r.getCredits()).append(':')
                .append(r.getGrade() != null ? r.getGrade() : "IP");
+        }
+
+        if (conferredProgramCode != null) {
+            raw.append("|CONFERRED:")
+               .append(conferredProgramCode).append(':')
+               .append(conferredDiplomaName != null ? conferredDiplomaName : "").append(':')
+               .append(conferredAt != null ? conferredAt.toString() : "");
         }
 
         try {
@@ -748,19 +815,20 @@ public class EnrollmentService {
                 .filter(s -> !s.isEmpty())
                 .collect(Collectors.toSet());
     }
+
     private int getEffectiveSemesterCreditLimit(Long studentId, Long targetTermId) {
-     if (courseOverridePetitionRepository == null) {
-         return MAX_SEMESTER_CREDITS;
-     }
-     return courseOverridePetitionRepository
-             .findByStudentIdAndPetitionTypeAndStatus(studentId, "CREDIT_OVERLOAD", "APPROVED")
-             .stream()
-             .filter(p -> targetTermId == null
-                     || p.getTerm() == null
-                     || targetTermId.equals(p.getTerm().getId()))
-             .map(p -> p.getRequestedMaxCredits() != null ? p.getRequestedMaxCredits() : MAX_SEMESTER_CREDITS)
-             .max(Integer::compareTo)
-             .map(approved -> Math.max(MAX_SEMESTER_CREDITS, approved))
-             .orElse(MAX_SEMESTER_CREDITS);
- }
+        if (courseOverridePetitionRepository == null) {
+            return MAX_SEMESTER_CREDITS;
+        }
+        return courseOverridePetitionRepository
+                .findByStudentIdAndPetitionTypeAndStatus(studentId, "CREDIT_OVERLOAD", "APPROVED")
+                .stream()
+                .filter(p -> targetTermId == null
+                        || p.getTerm() == null
+                        || targetTermId.equals(p.getTerm().getId()))
+                .map(p -> p.getRequestedMaxCredits() != null ? p.getRequestedMaxCredits() : MAX_SEMESTER_CREDITS)
+                .max(Integer::compareTo)
+                .map(approved -> Math.max(MAX_SEMESTER_CREDITS, approved))
+                .orElse(MAX_SEMESTER_CREDITS);
+    }
 }

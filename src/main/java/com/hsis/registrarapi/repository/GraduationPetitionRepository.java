@@ -4,6 +4,7 @@ import com.hsis.registrarapi.entity.GraduationPetition;
 import org.springframework.data.jpa.repository.JpaRepository;
 
 import java.util.List;
+import java.util.Optional;
 
 public interface GraduationPetitionRepository extends JpaRepository<GraduationPetition, Long> {
 
@@ -18,4 +19,9 @@ public interface GraduationPetitionRepository extends JpaRepository<GraduationPe
     List<GraduationPetition> findByStatusOrderBySubmittedAtAsc(String status);
 
     List<GraduationPetition> findAllByOrderBySubmittedAtDesc();
+
+    Optional<GraduationPetition> findTopByStudentIdAndStatusOrderByConferredAtDesc(
+            Long studentId,
+            String status
+    );
 }

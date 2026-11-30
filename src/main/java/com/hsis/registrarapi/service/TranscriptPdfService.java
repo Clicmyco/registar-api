@@ -46,6 +46,22 @@ public class TranscriptPdfService {
         TranscriptDto transcript = enrollmentService.getStudentTranscriptByUserId(studentId);
         return buildPdfBytes(transcript);
     }
+    
+    public byte[] generateDiplomaPdfForEmail(String email) {
+        User student = userRepository.findByEmail(email)
+                .orElseThrow(() -> new RuntimeException("Student account not found."));
+        return generateDiplomaPdfForStudentId(student.getId());
+    }
+
+    public byte[] generateDiplomaPdfForStudentId(Long studentId) {
+        TranscriptDto transcript = enrollmentService.getStudentTranscriptByUserId(studentId);
+        if (transcript.conferredProgramName() == null || transcript.conferredAt() == null) {
+            throw new RuntimeException(
+                    "Official diploma certificate is only available after degree conferral."
+            );
+        }
+        return buildDiplomaBytes(transcript);
+    }
 
     public TranscriptDispatchResponseDto dispatchTranscriptForEmail(
             String studentEmail,
@@ -225,6 +241,51 @@ public class TranscriptPdfService {
 
             document.add(infoTable);
 
+            // 2b. Official Conferred Degree Seal (when conferred)
+            if (transcript.conferredProgramName() != null) {
+                PdfPTable conferralTable = new PdfPTable(1);
+                conferralTable.setWidthPercentage(100);
+                conferralTable.setSpacingAfter(16);
+
+                PdfPCell sealCell = new PdfPCell();
+                sealCell.setBackgroundColor(new Color(236, 253, 245)); // Emerald-50
+                sealCell.setBorderColor(new Color(16, 185, 129));      // Emerald-500
+                sealCell.setBorderWidth(1.2f);
+                sealCell.setPadding(10);
+
+                Font sealHeadingFont = FontFactory.getFont(FontFactory.HELVETICA_BOLD, 9, new Color(6, 95, 70));
+                Font sealBodyFont = FontFactory.getFont(FontFactory.HELVETICA_BOLD, 10, new Color(15, 23, 42));
+                Font sealSubFont = FontFactory.getFont(FontFactory.HELVETICA, 9, new Color(51, 65, 85));
+
+                Paragraph sealTitle = new Paragraph("OFFICIAL DEGREE CONFERRED", sealHeadingFont);
+                sealTitle.setSpacingAfter(3);
+                sealCell.addElement(sealTitle);
+
+                String diplomaHolder = transcript.conferredDiplomaName() != null
+                        ? transcript.conferredDiplomaName()
+                        : (transcript.studentName() != null ? transcript.studentName() : transcript.studentEmail());
+                String conferredDateStr = transcript.conferredAt() != null
+                        ? transcript.conferredAt().format(DateTimeFormatter.ofPattern("MMMM dd, yyyy"))
+                        : "Official Record";
+
+                Paragraph degreeLine = new Paragraph(
+                        transcript.conferredProgramName() + " (" + transcript.conferredProgramCode() + ") — Awarded to " + diplomaHolder,
+                        sealBodyFont
+                );
+                degreeLine.setSpacingAfter(2);
+                sealCell.addElement(degreeLine);
+
+                Paragraph dateLine = new Paragraph(
+                        "Conferral Date: " + conferredDateStr + "  •  Final Cumulative GPA: "
+                                + String.format("%.2f / 4.00", transcript.cumulativeGpa()),
+                        sealSubFont
+                );
+                sealCell.addElement(dateLine);
+
+                conferralTable.addCell(sealCell);
+                document.add(conferralTable);
+            }
+
             // 3. Coursework Record Table
             Paragraph recordHeading = new Paragraph("ACADEMIC COURSEWORK RECORD", sectionHeadingFont);
             recordHeading.setSpacingAfter(8);
@@ -290,6 +351,144 @@ public class TranscriptPdfService {
             throw new RuntimeException("Failed to generate official PDF transcript: " + e.getMessage(), e);
         }
     }
+
+    
+    private byte[] buildDiplomaBytes(TranscriptDto transcript) {
+        try (ByteArrayOutputStream out = new ByteArrayOutputStream()) {
+            Document document = new Document(PageSize.A4.rotate(), 48, 48, 44, 44);
+            PdfWriter.getInstance(document, out);
+            document.open();
+
+            Color navyPrimary = new Color(30, 41, 59);
+            Color goldAccent = new Color(180, 130, 40);
+            Color emeraldBadge = new Color(6, 95, 70);
+            Color mutedGray = new Color(100, 116, 139);
+
+            PdfPTable outerFrame = new PdfPTable(1);
+            outerFrame.setWidthPercentage(100);
+
+            PdfPCell frameCell = new PdfPCell();
+            frameCell.setBorderColor(goldAccent);
+            frameCell.setBorderWidth(2.5f);
+            frameCell.setPadding(28);
+            frameCell.setHorizontalAlignment(Element.ALIGN_CENTER);
+
+            Paragraph uniHeader = new Paragraph(
+                    "HSIS UNIVERSITY",
+                    FontFactory.getFont(FontFactory.TIMES_BOLD, 24, navyPrimary)
+            );
+            uniHeader.setAlignment(Element.ALIGN_CENTER);
+            uniHeader.setSpacingAfter(4);
+            frameCell.addElement(uniHeader);
+
+            Paragraph officeSub = new Paragraph(
+                    "OFFICE OF THE REGISTRAR  •  CERTIFICATE OF DEGREE CONFERRAL",
+                    FontFactory.getFont(FontFactory.HELVETICA_BOLD, 10, goldAccent)
+            );
+            officeSub.setAlignment(Element.ALIGN_CENTER);
+            officeSub.setSpacingAfter(22);
+            frameCell.addElement(officeSub);
+
+            Paragraph preamble = new Paragraph(
+                    "Be it known that upon the recommendation of the Faculty and by authority of the Board of Trustees,",
+                    FontFactory.getFont(FontFactory.TIMES_ITALIC, 13, mutedGray)
+            );
+            preamble.setAlignment(Element.ALIGN_CENTER);
+            preamble.setSpacingAfter(16);
+            frameCell.addElement(preamble);
+
+            String diplomaName = transcript.conferredDiplomaName() != null
+                    ? transcript.conferredDiplomaName()
+                    : transcript.studentName();
+            Paragraph recipientPara = new Paragraph(
+                    diplomaName,
+                    FontFactory.getFont(FontFactory.TIMES_BOLD, 26, navyPrimary)
+            );
+            recipientPara.setAlignment(Element.ALIGN_CENTER);
+            recipientPara.setSpacingAfter(14);
+            frameCell.addElement(recipientPara);
+
+            Paragraph bodyText = new Paragraph(
+                    "having satisfactorily completed all prescribed courses of study and graduation requirements, has been admitted to the degree of",
+                    FontFactory.getFont(FontFactory.TIMES_ROMAN, 13, Color.DARK_GRAY)
+            );
+            bodyText.setAlignment(Element.ALIGN_CENTER);
+            bodyText.setSpacingAfter(14);
+            frameCell.addElement(bodyText);
+
+            Paragraph degreePara = new Paragraph(
+                    transcript.conferredProgramName() + " (" + transcript.conferredProgramCode() + ")",
+                    FontFactory.getFont(FontFactory.TIMES_BOLD, 20, emeraldBadge)
+            );
+            degreePara.setAlignment(Element.ALIGN_CENTER);
+            degreePara.setSpacingAfter(8);
+            frameCell.addElement(degreePara);
+
+            String honorsLine = "Dean's List".equalsIgnoreCase(transcript.academicStanding())
+                    ? "Conferred with Academic Honors (Dean's List • GPA " + String.format("%.2f", transcript.cumulativeGpa()) + ")"
+                    : "Cumulative GPA: " + String.format("%.2f / 4.00", transcript.cumulativeGpa())
+                            + "  •  Earned Credits: " + transcript.earnedCredits();
+            Paragraph honorsPara = new Paragraph(
+                    honorsLine,
+                    FontFactory.getFont(FontFactory.HELVETICA_BOLD, 10, mutedGray)
+            );
+            honorsPara.setAlignment(Element.ALIGN_CENTER);
+            honorsPara.setSpacingAfter(20);
+            frameCell.addElement(honorsPara);
+
+            String conferredDate = transcript.conferredAt().format(DateTimeFormatter.ofPattern("MMMM dd, yyyy"));
+            Paragraph datePara = new Paragraph(
+                    "Conferred on " + conferredDate,
+                    FontFactory.getFont(FontFactory.TIMES_ITALIC, 13, navyPrimary)
+            );
+            datePara.setAlignment(Element.ALIGN_CENTER);
+            datePara.setSpacingAfter(28);
+            frameCell.addElement(datePara);
+
+            PdfPTable sigTable = new PdfPTable(2);
+            sigTable.setWidthPercentage(80);
+            sigTable.setHorizontalAlignment(Element.ALIGN_CENTER);
+            sigTable.setSpacingAfter(16);
+
+            PdfPCell leftSig = new PdfPCell(new Phrase(
+                    "_____________________________\nUniversity Registrar",
+                    FontFactory.getFont(FontFactory.HELVETICA, 10, navyPrimary)
+            ));
+            leftSig.setBorder(Rectangle.NO_BORDER);
+            leftSig.setHorizontalAlignment(Element.ALIGN_CENTER);
+            sigTable.addCell(leftSig);
+
+            PdfPCell rightSig = new PdfPCell(new Phrase(
+                    "_____________________________\nDean of Academic Affairs",
+                    FontFactory.getFont(FontFactory.HELVETICA, 10, navyPrimary)
+            ));
+            rightSig.setBorder(Rectangle.NO_BORDER);
+            rightSig.setHorizontalAlignment(Element.ALIGN_CENTER);
+            sigTable.addCell(rightSig);
+
+            frameCell.addElement(sigTable);
+
+            String verificationCode = transcript.verificationCode() != null
+                    ? transcript.verificationCode()
+                    : "UNVERIFIED";
+            Paragraph verifyFooter = new Paragraph(
+                    "Official Verification Code: " + verificationCode
+                            + "  •  Verify authenticity via the HSIS University Registrar Transcript Verifier",
+                    FontFactory.getFont(FontFactory.HELVETICA_OBLIQUE, 8, mutedGray)
+            );
+            verifyFooter.setAlignment(Element.ALIGN_CENTER);
+            frameCell.addElement(verifyFooter);
+
+            outerFrame.addCell(frameCell);
+            document.add(outerFrame);
+
+            document.close();
+            return out.toByteArray();
+        } catch (Exception e) {
+            throw new RuntimeException("Failed to generate diploma PDF certificate: " + e.getMessage(), e);
+        }
+    }
+
 
     private void addSummaryCell(
             PdfPTable table,

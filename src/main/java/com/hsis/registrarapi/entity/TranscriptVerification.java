@@ -44,6 +44,18 @@ public class TranscriptVerification {
     @Column(name = "issued_at", nullable = false)
     private LocalDateTime issuedAt;
 
+    @Column(name = "conferred_program_code", length = 30)
+    private String conferredProgramCode;
+
+    @Column(name = "conferred_program_name", length = 120)
+    private String conferredProgramName;
+
+    @Column(name = "conferred_diploma_name", length = 150)
+    private String conferredDiplomaName;
+
+    @Column(name = "conferred_at")
+    private LocalDateTime conferredAt;
+
     public TranscriptVerification() {}
 
     public TranscriptVerification(
@@ -82,4 +94,16 @@ public class TranscriptVerification {
     public int getCourseCount() { return courseCount; }
     public String getSnapshotHash() { return snapshotHash; }
     public LocalDateTime getIssuedAt() { return issuedAt; }
+
+    public String getConferredProgramCode() { return conferredProgramCode; }
+    public void setConferredProgramCode(String conferredProgramCode) { this.conferredProgramCode = conferredProgramCode; }
+
+    public String getConferredProgramName() { return conferredProgramName; }
+    public void setConferredProgramName(String conferredProgramName) { this.conferredProgramName = conferredProgramName; }
+
+    public String getConferredDiplomaName() { return conferredDiplomaName; }
+    public void setConferredDiplomaName(String conferredDiplomaName) { this.conferredDiplomaName = conferredDiplomaName; }
+
+    public LocalDateTime getConferredAt() { return conferredAt; }
+    public void setConferredAt(LocalDateTime conferredAt) { this.conferredAt = conferredAt; }
 }

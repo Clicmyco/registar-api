@@ -76,4 +76,26 @@ public class TranscriptController {
         );
         return ResponseEntity.ok().headers(headers).body(pdfBytes);
     }
+
+    @GetMapping("/my-diploma-pdf")
+    @PreAuthorize("hasRole('STUDENT')")
+    public ResponseEntity<?> downloadMyDiplomaPdf(Principal principal) {
+        try {
+            byte[] pdfBytes = transcriptPdfService.generateDiplomaPdfForEmail(principal.getName());
+            return buildPdfResponse(pdfBytes, "Official_Diploma_Certificate.pdf");
+        } catch (RuntimeException e) {
+            return ResponseEntity.badRequest().body(e.getMessage());
+        }
+    }
+
+    @GetMapping("/student/{studentId}/diploma-pdf")
+    @PreAuthorize("hasAnyRole('ADMIN', 'REGISTRAR', 'ADVISOR')")
+    public ResponseEntity<?> downloadStudentDiplomaPdf(@PathVariable Long studentId) {
+        try {
+            byte[] pdfBytes = transcriptPdfService.generateDiplomaPdfForStudentId(studentId);
+            return buildPdfResponse(pdfBytes, "Official_Diploma_Student_" + studentId + ".pdf");
+        } catch (RuntimeException e) {
+            return ResponseEntity.badRequest().body(e.getMessage());
+        }
+    }
 }
