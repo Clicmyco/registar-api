@@ -1,6 +1,9 @@
 package com.hsis.registrarapi.controller;
 
+import com.hsis.registrarapi.dto.TranscriptDispatchRequestDto;
+import com.hsis.registrarapi.dto.TranscriptDispatchResponseDto;
 import com.hsis.registrarapi.service.TranscriptPdfService;
+import jakarta.validation.Valid;
 import org.springframework.http.ContentDisposition;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
@@ -32,6 +35,37 @@ public class TranscriptController {
     public ResponseEntity<byte[]> downloadStudentTranscriptPdf(@PathVariable Long studentId) {
         byte[] pdfBytes = transcriptPdfService.generateTranscriptPdfForStudentId(studentId);
         return buildPdfResponse(pdfBytes, "Official_Transcript_Student_" + studentId + ".pdf");
+    }
+
+    @PostMapping("/my-dispatch")
+    @PreAuthorize("hasRole('STUDENT')")
+    public ResponseEntity<?> dispatchMyTranscript(
+            @Valid @RequestBody TranscriptDispatchRequestDto request,
+            Principal principal) {
+        try {
+            TranscriptDispatchResponseDto result =
+                    transcriptPdfService.dispatchTranscriptForEmail(principal.getName(), request);
+            return ResponseEntity.ok(result);
+        } catch (RuntimeException e) {
+            return ResponseEntity.badRequest().body(e.getMessage());
+        }
+    }
+
+    @PostMapping("/student/{studentId}/dispatch")
+    @PreAuthorize("hasAnyRole('ADMIN', 'REGISTRAR')")
+    public ResponseEntity<?> dispatchStudentTranscript(
+            @PathVariable Long studentId,
+            @Valid @RequestBody TranscriptDispatchRequestDto request,
+            Principal principal) {
+        try {
+            TranscriptDispatchResponseDto result =
+                    transcriptPdfService.dispatchTranscriptForStudentId(
+                            studentId, request, principal.getName()
+                    );
+            return ResponseEntity.ok(result);
+        } catch (RuntimeException e) {
+            return ResponseEntity.badRequest().body(e.getMessage());
+        }
     }
 
     private ResponseEntity<byte[]> buildPdfResponse(byte[] pdfBytes, String filename) {

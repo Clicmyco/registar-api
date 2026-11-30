@@ -1,7 +1,5 @@
 package com.hsis.registrarapi.service;
 
-import com.hsis.registrarapi.dto.EnrollmentResponseDto;
-import com.hsis.registrarapi.dto.TranscriptDto;
 import com.hsis.registrarapi.entity.User;
 import com.hsis.registrarapi.repository.UserRepository;
 import com.lowagie.text.*;
@@ -14,18 +12,27 @@ import java.awt.Color;
 import java.io.ByteArrayOutputStream;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
-
+import com.hsis.registrarapi.dto.*;
 @Service
 public class TranscriptPdfService {
 
     private final UserRepository userRepository;
     private final EnrollmentService enrollmentService;
+    private final EmailService emailService;
+    private final AuditLogService auditLogService;
+    private final NotificationService notificationService;
 
     public TranscriptPdfService(
             UserRepository userRepository,
-            EnrollmentService enrollmentService) {
+            EnrollmentService enrollmentService,
+            EmailService emailService,
+            AuditLogService auditLogService,
+            NotificationService notificationService) {
         this.userRepository = userRepository;
         this.enrollmentService = enrollmentService;
+        this.emailService = emailService;
+        this.auditLogService = auditLogService;
+        this.notificationService = notificationService;
     }
 
     public byte[] generateTranscriptPdfForEmail(String email) {
@@ -38,6 +45,80 @@ public class TranscriptPdfService {
     public byte[] generateTranscriptPdfForStudentId(Long studentId) {
         TranscriptDto transcript = enrollmentService.getStudentTranscriptByUserId(studentId);
         return buildPdfBytes(transcript);
+    }
+
+    public TranscriptDispatchResponseDto dispatchTranscriptForEmail(
+            String studentEmail,
+            TranscriptDispatchRequestDto request) {
+        User student = userRepository.findByEmail(studentEmail)
+                .orElseThrow(() -> new RuntimeException("Student account not found."));
+        return executeDispatch(student, request, student.getEmail());
+    }
+
+    public TranscriptDispatchResponseDto dispatchTranscriptForStudentId(
+            Long studentId,
+            TranscriptDispatchRequestDto request,
+            String staffEmail) {
+        User student = userRepository.findById(studentId)
+                .orElseThrow(() -> new RuntimeException("Student account not found."));
+        return executeDispatch(student, request, staffEmail);
+    }
+
+    private TranscriptDispatchResponseDto executeDispatch(
+            User student,
+            TranscriptDispatchRequestDto request,
+            String dispatchedBy) {
+        TranscriptDto transcript = enrollmentService.getStudentTranscriptByUserId(student.getId());
+        byte[] pdfBytes = buildPdfBytes(transcript);
+
+        String recipientName = request.recipientName().trim();
+        String recipientEmail = request.recipientEmail().trim();
+        String organization = (request.organizationName() != null && !request.organizationName().isBlank())
+                ? request.organizationName().trim()
+                : null;
+
+        String deliveryMode = emailService.sendOfficialTranscriptEmail(
+                recipientEmail,
+                recipientName,
+                organization,
+                request.purposeNote(),
+                transcript,
+                pdfBytes
+        );
+
+        String studentDisplayName = (student.getFullName() != null && !student.getFullName().isBlank())
+                ? student.getFullName()
+                : student.getEmail();
+
+        auditLogService.log(
+                "TRANSCRIPT_EMAILED",
+                "TranscriptVerification",
+                "Dispatched official transcript (" + transcript.verificationCode() + ") for "
+                        + student.getEmail() + " to " + recipientName + " <" + recipientEmail + ">"
+                        + (organization != null ? " [" + organization + "]" : "")
+                        + " by " + dispatchedBy
+        );
+
+        notificationService.createNotification(
+                student,
+                "Official Transcript Dispatched",
+                "Your official transcript (Code: " + transcript.verificationCode()
+                        + ") was emailed to " + recipientName + " (" + recipientEmail + ")"
+                        + (organization != null ? " at " + organization : "") + ".",
+                "TRANSCRIPT_DISPATCH"
+        );
+
+        return new TranscriptDispatchResponseDto(
+                studentDisplayName,
+                student.getEmail(),
+                recipientName,
+                recipientEmail,
+                organization,
+                transcript.verificationCode(),
+                dispatchedBy,
+                LocalDateTime.now(),
+                deliveryMode
+        );
     }
 
     private byte[] buildPdfBytes(TranscriptDto transcript) {
