@@ -30,6 +30,8 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.stream.Collectors;
+import com.hsis.registrarapi.repository.CourseOverridePetitionRepository;
+
 
 @Service
 public class EnrollmentService {
@@ -60,6 +62,7 @@ public class EnrollmentService {
     private final AcademicHoldService academicHoldService;
     private final NotificationService notificationService;
     private final TranscriptVerificationRepository transcriptVerificationRepository;
+    private final CourseOverridePetitionRepository courseOverridePetitionRepository;
 
     public EnrollmentService(
             EnrollmentRepository enrollmentRepository,
@@ -69,7 +72,8 @@ public class EnrollmentService {
             AcademicTermRepository academicTermRepository,
             AcademicHoldService academicHoldService,
             NotificationService notificationService,
-            TranscriptVerificationRepository transcriptVerificationRepository) {
+            TranscriptVerificationRepository transcriptVerificationRepository,
+            CourseOverridePetitionRepository courseOverridePetitionRepository) {
         this.enrollmentRepository = enrollmentRepository;
         this.userRepository = userRepository;
         this.courseRepository = courseRepository;
@@ -78,6 +82,7 @@ public class EnrollmentService {
         this.academicHoldService = academicHoldService;
         this.notificationService = notificationService;
         this.transcriptVerificationRepository = transcriptVerificationRepository;
+        this.courseOverridePetitionRepository=courseOverridePetitionRepository;
     }
 
     @Transactional
@@ -118,48 +123,55 @@ public class EnrollmentService {
             }
         }
 
-        // 2a. Enforce 19-credit limit for the target semester (includes waitlisted courses)
-        Long targetTermId = targetTerm != null ? targetTerm.getId() : null;
-        int currentCredits = enrollmentRepository.findByUserId(user.getId()).stream()
-                .filter(e -> "ENROLLED".equalsIgnoreCase(e.getStatus())
-                          || "PENDING_APPROVAL".equalsIgnoreCase(e.getStatus())
-                          || "WAITLISTED".equalsIgnoreCase(e.getStatus()))
-                .filter(e -> {
-                    if (targetTermId == null) return true;
-                    AcademicTerm eTerm = e.getCourse().getTerm();
-                    return eTerm == null || targetTermId.equals(eTerm.getId());
-                })
-                .mapToInt(e -> e.getCourse().getCredits())
-                .sum();
+        // 2a. Enforce semester credit limit (19 default, or higher if CREDIT_OVERLOAD approved)
+     Long targetTermId = targetTerm != null ? targetTerm.getId() : null;
+     int effectiveMaxCredits = getEffectiveSemesterCreditLimit(user.getId(), targetTermId);
 
-        if (currentCredits + course.getCredits() > MAX_SEMESTER_CREDITS) {
-            throw new RuntimeException(
-                    "Credit limit exceeded: You currently have " + currentCredits
-                    + " enrolled/pending/waitlisted credits"
-                    + (targetTerm != null ? " in " + targetTerm.getName() : "")
-                    + ". Adding " + course.getCourseCode() + " (" + course.getCredits()
-                    + " Cr) would exceed the " + MAX_SEMESTER_CREDITS + "-credit limit."
-            );
-        }
+     int currentCredits = enrollmentRepository.findByUserId(user.getId()).stream()
+             .filter(e -> "ENROLLED".equalsIgnoreCase(e.getStatus())
+                       || "PENDING_APPROVAL".equalsIgnoreCase(e.getStatus())
+                       || "WAITLISTED".equalsIgnoreCase(e.getStatus()))
+             .filter(e -> {
+                 if (targetTermId == null) return true;
+                 AcademicTerm eTerm = e.getCourse().getTerm();
+                 return eTerm == null || targetTermId.equals(eTerm.getId());
+             })
+             .mapToInt(e -> e.getCourse().getCredits())
+             .sum();
 
-        // 2b. Enforce course prerequisite (student must have a passing grade in the prerequisite)
-        Course prerequisite = course.getPrerequisite();
-        if (prerequisite != null) {
-            boolean passedPrerequisite = enrollmentRepository
-                    .findByUserIdAndCourseId(user.getId(), prerequisite.getId())
-                    .map(e -> "ENROLLED".equalsIgnoreCase(e.getStatus())
-                            && e.getGrade() != null
-                            && !"F".equalsIgnoreCase(e.getGrade()))
-                    .orElse(false);
+     if (currentCredits + course.getCredits() > effectiveMaxCredits) {
+         throw new RuntimeException(
+                 "Credit limit exceeded: You currently have " + currentCredits
+                 + " enrolled/pending/waitlisted credits"
+                 + (targetTerm != null ? " in " + targetTerm.getName() : "")
+                 + ". Adding " + course.getCourseCode() + " (" + course.getCredits()
+                 + " Cr) would exceed your " + effectiveMaxCredits + "-credit limit."
+         );
+     }
 
-            if (!passedPrerequisite) {
-                throw new RuntimeException(
-                        "Prerequisite required: You must complete and pass "
-                        + prerequisite.getCourseCode() + " (" + prerequisite.getTitle()
-                        + ") before requesting " + course.getCourseCode() + "."
-                );
-            }
-        }
+     // 2b. Enforce course prerequisite unless an approved PREREQUISITE_WAIVER exists
+     Course prerequisite = course.getPrerequisite();
+     if (prerequisite != null) {
+         boolean passedPrerequisite = enrollmentRepository
+                 .findByUserIdAndCourseId(user.getId(), prerequisite.getId())
+                 .map(e -> "ENROLLED".equalsIgnoreCase(e.getStatus())
+                         && e.getGrade() != null
+                         && !"F".equalsIgnoreCase(e.getGrade()))
+                 .orElse(false);
+
+         boolean hasApprovedWaiver = courseOverridePetitionRepository != null
+                 && courseOverridePetitionRepository.existsByStudentIdAndCourseIdAndPetitionTypeAndStatus(
+                         user.getId(), course.getId(), "PREREQUISITE_WAIVER", "APPROVED"
+                 );
+
+         if (!passedPrerequisite && !hasApprovedWaiver) {
+             throw new RuntimeException(
+                     "Prerequisite required: You must complete and pass "
+                     + prerequisite.getCourseCode() + " (" + prerequisite.getTitle()
+                     + ") before requesting " + course.getCourseCode() + "."
+             );
+         }
+     }
 
         // 2c. Enforce schedule overlap check across enrolled, pending, and waitlisted courses
         validateNoTimeConflict(user, course, targetTerm);
@@ -736,4 +748,19 @@ public class EnrollmentService {
                 .filter(s -> !s.isEmpty())
                 .collect(Collectors.toSet());
     }
+    private int getEffectiveSemesterCreditLimit(Long studentId, Long targetTermId) {
+     if (courseOverridePetitionRepository == null) {
+         return MAX_SEMESTER_CREDITS;
+     }
+     return courseOverridePetitionRepository
+             .findByStudentIdAndPetitionTypeAndStatus(studentId, "CREDIT_OVERLOAD", "APPROVED")
+             .stream()
+             .filter(p -> targetTermId == null
+                     || p.getTerm() == null
+                     || targetTermId.equals(p.getTerm().getId()))
+             .map(p -> p.getRequestedMaxCredits() != null ? p.getRequestedMaxCredits() : MAX_SEMESTER_CREDITS)
+             .max(Integer::compareTo)
+             .map(approved -> Math.max(MAX_SEMESTER_CREDITS, approved))
+             .orElse(MAX_SEMESTER_CREDITS);
+ }
 }
