@@ -348,14 +348,16 @@ public class EnrollmentService {
             throw new RuntimeException("You are not authorized to drop this enrollment!");
         }
 
-        if ("DROPPED".equalsIgnoreCase(enrollment.getStatus())
-                || "REJECTED".equalsIgnoreCase(enrollment.getStatus())) {
+        String previousStatus = enrollment.getStatus();
+        if ("DROPPED".equalsIgnoreCase(previousStatus)
+                || "REJECTED".equalsIgnoreCase(previousStatus)) {
             throw new RuntimeException("This course cannot be dropped in its current state.");
         }
 
-        boolean wasEnrolled = "ENROLLED".equalsIgnoreCase(enrollment.getStatus());
+        boolean wasSeatHolder = "ENROLLED".equalsIgnoreCase(previousStatus)
+                || "PENDING_APPROVAL".equalsIgnoreCase(previousStatus);
 
-        if (wasEnrolled) {
+        if (wasSeatHolder) {
             AcademicTerm courseTerm = enrollment.getCourse().getTerm() != null
                     ? enrollment.getCourse().getTerm()
                     : academicTermRepository.findByActiveTrue().orElse(null);
@@ -365,7 +367,8 @@ public class EnrollmentService {
                     && LocalDate.now().isAfter(courseTerm.getAddDropDeadline())) {
                 throw new RuntimeException(
                         "The add/drop deadline (" + courseTerm.getAddDropDeadline()
-                        + ") for " + courseTerm.getName() + " has passed."
+                        + ") for " + courseTerm.getName()
+                        + " has passed. Contact your advisor or the registrar for a late drop."
                 );
             }
         }
@@ -377,11 +380,67 @@ public class EnrollmentService {
                 "COURSE_DROPPED",
                 "Enrollment",
                 email + " dropped " + enrollment.getCourse().getCourseCode()
+                        + " (was " + previousStatus + ")"
         );
 
-        if (wasEnrolled) {
+        if (wasSeatHolder) {
             promoteNextFromWaitlist(enrollment.getCourse());
         }
+    }
+
+    @Transactional
+    public String adminDropEnrollment(Long enrollmentId, String rawReason, String staffEmail) {
+        Enrollment enrollment = enrollmentRepository.findById(enrollmentId)
+                .orElseThrow(() -> new RuntimeException("Enrollment record not found."));
+
+        String previousStatus = enrollment.getStatus();
+        if (!"ENROLLED".equalsIgnoreCase(previousStatus)
+                && !"PENDING_APPROVAL".equalsIgnoreCase(previousStatus)
+                && !"WAITLISTED".equalsIgnoreCase(previousStatus)) {
+            throw new RuntimeException("Only active, pending, or waitlisted enrollments can be dropped.");
+        }
+
+        boolean wasSeatHolder = "ENROLLED".equalsIgnoreCase(previousStatus)
+                || "PENDING_APPROVAL".equalsIgnoreCase(previousStatus);
+
+        String cleanedReason = (rawReason == null || rawReason.isBlank()) ? null : rawReason.trim();
+        Course course = enrollment.getCourse();
+        User student = enrollment.getUser();
+
+        enrollment.setStatus("DROPPED");
+        enrollment.setReviewedBy(staffEmail);
+        enrollment.setReviewedAt(LocalDateTime.now());
+        enrollment.setAdvisorNote(
+                cleanedReason != null
+                        ? "Administrative drop (" + staffEmail + "): " + cleanedReason
+                        : "Administrative drop processed by " + staffEmail
+        );
+        enrollmentRepository.save(enrollment);
+
+        auditLogService.log(
+                "ADMIN_COURSE_DROPPED",
+                "Enrollment",
+                "Staff " + staffEmail + " dropped " + student.getEmail()
+                        + " from " + course.getCourseCode() + " (was " + previousStatus + ")"
+        );
+
+        notificationService.createNotification(
+                student,
+                "Enrollment Dropped: " + course.getCourseCode(),
+                "Your enrollment in " + course.getCourseCode() + " (" + course.getTitle()
+                        + ") was dropped by Registrar/Advising staff"
+                        + (cleanedReason != null ? ". Reason: " + cleanedReason : "."),
+                "ENROLLMENT_UPDATE"
+        );
+
+        Optional<String> promotedEmail = wasSeatHolder
+                ? promoteNextFromWaitlist(course)
+                : Optional.empty();
+
+        return promotedEmail
+                .map(promoted -> "Dropped " + student.getEmail() + " from " + course.getCourseCode()
+                        + " and auto-promoted " + promoted + " from waitlist to Pending Advisor Approval.")
+                .orElse("Dropped " + student.getEmail() + " from " + course.getCourseCode() + ".");
     }
 
     @Transactional(readOnly = true)
@@ -697,10 +756,11 @@ public class EnrollmentService {
         return code;
     }
 
-    private void promoteNextFromWaitlist(Course course) {
+    private Optional<String> promoteNextFromWaitlist(Course course) {
         long activeCount = enrollmentRepository.countByCourseIdAndStatus(course.getId(), "ENROLLED");
-        if (activeCount >= course.getMaxCapacity()) {
-            return;
+        long pendingCount = enrollmentRepository.countByCourseIdAndStatus(course.getId(), "PENDING_APPROVAL");
+        if (activeCount + pendingCount >= course.getMaxCapacity()) {
+            return Optional.empty();
         }
 
         List<Enrollment> queue = enrollmentRepository
@@ -713,10 +773,12 @@ public class EnrollmentService {
             nextInLine.setAdvisorNote("Auto-promoted from waitlist");
             enrollmentRepository.save(nextInLine);
 
+            String promotedEmail = nextInLine.getUser().getEmail();
+
             auditLogService.log(
                     "WAITLIST_PROMOTED",
                     "Enrollment",
-                    "Auto-promoted " + nextInLine.getUser().getEmail()
+                    "Auto-promoted " + promotedEmail
                             + " from waitlist to PENDING_APPROVAL for " + course.getCourseCode()
             );
 
@@ -727,7 +789,11 @@ public class EnrollmentService {
                             + "). Your enrollment has been promoted from the waitlist to Pending Advisor Approval.",
                     "WAITLIST_PROMOTED"
             );
+
+            return Optional.of(promotedEmail);
         }
+
+        return Optional.empty();
     }
 
     private EnrollmentResponseDto mapToResponseDto(Enrollment enrollment) {

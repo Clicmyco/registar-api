@@ -19,6 +19,7 @@ import org.springframework.web.bind.annotation.*;
 import java.security.Principal;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Map;
 
 @RestController
 @RequestMapping("/api/enrollments")
@@ -56,13 +57,32 @@ public class EnrollmentController {
         return ResponseEntity.ok(myEnrollments);
     }
 
-    // Students can drop their own enrolled courses
+    // Students can drop their own enrolled courses before the term add/drop deadline
     @PreAuthorize("hasRole('STUDENT')")
     @DeleteMapping("/{enrollmentId}")
     public ResponseEntity<?> dropCourse(@PathVariable Long enrollmentId, Principal principal) {
         try {
             enrollmentService.dropCourse(principal.getName(), enrollmentId);
             return ResponseEntity.ok("Successfully dropped the course!");
+        } catch (RuntimeException e) {
+            return ResponseEntity.badRequest().body(e.getMessage());
+        }
+    }
+
+    // Advisors, Registrars, and Admins can process administrative or post-deadline drops
+    @PreAuthorize("hasAnyRole('ADMIN', 'REGISTRAR', 'ADVISOR')")
+    @DeleteMapping("/{enrollmentId}/admin")
+    public ResponseEntity<?> adminDropEnrollment(
+            @PathVariable Long enrollmentId,
+            @RequestParam(required = false) String reason,
+            Principal principal) {
+        try {
+            String message = enrollmentService.adminDropEnrollment(
+                    enrollmentId,
+                    reason,
+                    principal.getName()
+            );
+            return ResponseEntity.ok(Map.of("message", message));
         } catch (RuntimeException e) {
             return ResponseEntity.badRequest().body(e.getMessage());
         }
