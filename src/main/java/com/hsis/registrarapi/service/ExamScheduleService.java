@@ -2,6 +2,7 @@ package com.hsis.registrarapi.service;
 
 import com.hsis.registrarapi.dto.ExamConflictMatrixDto;
 import com.hsis.registrarapi.dto.ExamRoomConflictDto;
+import com.hsis.registrarapi.dto.ExamRoomOccupancyDto;
 import com.hsis.registrarapi.dto.InstructorExamProctorSheetDto;
 import com.hsis.registrarapi.dto.ProctorRosterEntryDto;
 import com.hsis.registrarapi.dto.StudentExamAdmissionSlipDto;
@@ -21,15 +22,23 @@ import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
 
+import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.LocalTime;
+import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 
 @Service
 public class ExamScheduleService {
+
+    private static final DateTimeFormatter TIME_HM = DateTimeFormatter.ofPattern("HH:mm");
 
     private final CourseRepository courseRepository;
     private final EnrollmentRepository enrollmentRepository;
@@ -74,6 +83,8 @@ public class ExamScheduleService {
 
         // 1. Detect Exam Hall / Room Double-Bookings
         List<ExamRoomConflictDto> roomConflicts = new ArrayList<>();
+        Set<Long> roomConflictedCourseIds = new HashSet<>();
+
         for (int i = 0; i < scheduledCourses.size(); i++) {
             Course a = scheduledCourses.get(i);
             if (a.getExamRoom() == null || a.getExamRoom().isBlank()) continue;
@@ -85,6 +96,8 @@ public class ExamScheduleService {
                 if (a.getExamDate().equals(b.getExamDate())
                         && a.getExamRoom().trim().equalsIgnoreCase(b.getExamRoom().trim())
                         && windowsOverlap(a, b)) {
+                    roomConflictedCourseIds.add(a.getId());
+                    roomConflictedCourseIds.add(b.getId());
                     roomConflicts.add(new ExamRoomConflictDto(
                             a.getExamRoom().trim(),
                             a.getExamDate(),
@@ -103,13 +116,16 @@ public class ExamScheduleService {
             }
         }
 
-        // 2. Detect Student Exam Time Collisions across ENROLLED courses
+        // 2. Detect Student Exam Time Collisions & Cache Enrolled Headcounts
         Map<Long, User> studentsById = new LinkedHashMap<>();
         Map<Long, List<Course>> studentCourses = new LinkedHashMap<>();
+        Map<Long, Integer> enrolledCountByCourseId = new LinkedHashMap<>();
 
         for (Course course : scheduledCourses) {
             List<Enrollment> enrolled = enrollmentRepository
                     .findByCourseIdAndStatusOrderByEnrollmentDateAsc(course.getId(), "ENROLLED");
+            enrolledCountByCourseId.put(course.getId(), enrolled.size());
+
             for (Enrollment enr : enrolled) {
                 User student = enr.getUser();
                 studentsById.putIfAbsent(student.getId(), student);
@@ -158,14 +174,80 @@ public class ExamScheduleService {
                 .thenComparing(StudentExamConflictDto::studentEmail, String.CASE_INSENSITIVE_ORDER)
                 .thenComparing(StudentExamConflictDto::courseACode, String.CASE_INSENSITIVE_ORDER));
 
+        // 3. Build Date-by-Hall Occupancy Matrix
+        List<ExamRoomOccupancyDto> roomOccupancies = buildRoomOccupancyMatrix(
+                scheduledCourses,
+                enrolledCountByCourseId,
+                roomConflictedCourseIds
+        );
+
         return new ExamConflictMatrixDto(
                 termId,
                 scheduledCourses.size(),
                 studentConflicts.size(),
                 roomConflicts.size(),
                 studentConflicts,
-                roomConflicts
+                roomConflicts,
+                roomOccupancies
         );
+    }
+
+    @Transactional
+    public String exportMasterExamTimetableCsv(Long termId) {
+        List<Course> courses = (termId != null)
+                ? courseRepository.findByTermId(termId)
+                : courseRepository.findAll();
+
+        List<Course> sortedCourses = courses.stream()
+                .sorted(Comparator
+                        .comparing(this::isExamScheduled).reversed()
+                        .thenComparing(Course::getExamDate, Comparator.nullsLast(Comparator.naturalOrder()))
+                        .thenComparing(Course::getExamStartTime, Comparator.nullsLast(Comparator.naturalOrder()))
+                        .thenComparing(Course::getCourseCode, String.CASE_INSENSITIVE_ORDER))
+                .toList();
+
+        StringBuilder csv = new StringBuilder();
+        csv.append("courseCode,courseTitle,credits,termCode,termName,instructorName,instructorEmail,examDate,examStartTime,examEndTime,examRoom,enrolledCount,maxCapacity,status\n");
+
+        int scheduledCount = 0;
+        for (Course course : sortedCourses) {
+            boolean scheduled = isExamScheduled(course);
+            if (scheduled) scheduledCount++;
+
+            int enrolledCount = enrollmentRepository
+                    .findByCourseIdAndStatusOrderByEnrollmentDateAsc(course.getId(), "ENROLLED")
+                    .size();
+          //  int maxCapacity = course.getMaxCapacity() != null ? course.getMaxCapacity() : 30;
+          int maxCapacity = course.getMaxCapacity() > 0 ? course.getMaxCapacity() : 30;
+            AcademicTerm term = course.getTerm();
+            User instructor = course.getInstructor();
+
+            csv.append(escapeCsv(course.getCourseCode())).append(',')
+                    .append(escapeCsv(course.getTitle())).append(',')
+                    .append(course.getCredits()).append(',')
+                    .append(escapeCsv(term != null ? term.getCode() : "")).append(',')
+                    .append(escapeCsv(term != null ? term.getName() : "")).append(',')
+                    .append(escapeCsv(instructor != null ? formatUserName(instructor) : "TBA")).append(',')
+                    .append(escapeCsv(instructor != null ? instructor.getEmail() : "")).append(',')
+                    .append(escapeCsv(scheduled ? course.getExamDate().toString() : "")).append(',')
+                    .append(escapeCsv(scheduled ? course.getExamStartTime().format(TIME_HM) : "")).append(',')
+                    .append(escapeCsv(scheduled ? course.getExamEndTime().format(TIME_HM) : "")).append(',')
+                    .append(escapeCsv(scheduled && course.getExamRoom() != null ? course.getExamRoom() : "")).append(',')
+                    .append(enrolledCount).append(',')
+                    .append(maxCapacity).append(',')
+                    .append(scheduled ? "SCHEDULED" : "UNSCHEDULED")
+                    .append('\n');
+        }
+
+        auditLogService.log(
+                "EXAM_TIMETABLE_EXPORTED",
+                "Course",
+                "Exported master final exam timetable CSV (" + sortedCourses.size() + " course(s), "
+                        + scheduledCount + " scheduled)"
+                        + (termId != null ? " for term ID " + termId : " across all terms")
+        );
+
+        return csv.toString();
     }
 
     @Transactional(readOnly = true)
@@ -295,6 +377,66 @@ public class ExamScheduleService {
         return sheet;
     }
 
+    private List<ExamRoomOccupancyDto> buildRoomOccupancyMatrix(
+            List<Course> scheduledCourses,
+            Map<Long, Integer> enrolledCountByCourseId,
+            Set<Long> roomConflictedCourseIds) {
+        Map<String, List<Course>> grouped = new LinkedHashMap<>();
+
+        for (Course course : scheduledCourses) {
+            String roomLabel = (course.getExamRoom() == null || course.getExamRoom().isBlank())
+                    ? "Unassigned (TBA)"
+                    : course.getExamRoom().trim();
+            String key = course.getExamDate() + "|"
+                    + roomLabel.toLowerCase(Locale.ROOT) + "|"
+                    + course.getExamStartTime() + "|"
+                    + course.getExamEndTime();
+            grouped.computeIfAbsent(key, k -> new ArrayList<>()).add(course);
+        }
+
+        List<ExamRoomOccupancyDto> result = new ArrayList<>();
+        for (List<Course> bucket : grouped.values()) {
+            Course first = bucket.get(0);
+            String roomDisplay = (first.getExamRoom() == null || first.getExamRoom().isBlank())
+                    ? "Unassigned (TBA)"
+                    : first.getExamRoom().trim();
+
+            List<String> codes = bucket.stream().map(Course::getCourseCode).toList();
+            List<String> titles = bucket.stream().map(Course::getTitle).toList();
+            int enrolledCandidates = bucket.stream()
+                    .mapToInt(c -> enrolledCountByCourseId.getOrDefault(c.getId(), 0))
+                    .sum();
+           int totalCapacity = bucket.stream()
+        .mapToInt(c -> c.getMaxCapacity() > 0 ? c.getMaxCapacity() : 30)
+        .sum();
+            int pct = totalCapacity > 0
+                    ? Math.min(100, Math.round((enrolledCandidates * 100.0f) / totalCapacity))
+                    : 0;
+            boolean hasConflict = bucket.stream().anyMatch(c -> roomConflictedCourseIds.contains(c.getId()));
+
+            result.add(new ExamRoomOccupancyDto(
+                    first.getExamDate(),
+                    roomDisplay,
+                    first.getExamStartTime(),
+                    first.getExamEndTime(),
+                    bucket.size(),
+                    codes,
+                    titles,
+                    enrolledCandidates,
+                    totalCapacity,
+                    pct,
+                    hasConflict
+            ));
+        }
+
+        result.sort(Comparator
+                .comparing(ExamRoomOccupancyDto::examDate)
+                .thenComparing(ExamRoomOccupancyDto::examRoom, String.CASE_INSENSITIVE_ORDER)
+                .thenComparing(ExamRoomOccupancyDto::examStartTime));
+
+        return result;
+    }
+
     private InstructorExamProctorSheetDto buildProctorSheetDto(Course course, boolean includeStudentList) {
         List<Enrollment> enrolled = enrollmentRepository
                 .findByCourseIdAndStatusOrderByEnrollmentDateAsc(course.getId(), "ENROLLED");
@@ -372,5 +514,17 @@ public class ExamScheduleService {
     private boolean windowsOverlap(Course a, Course b) {
         return a.getExamStartTime().isBefore(b.getExamEndTime())
                 && b.getExamStartTime().isBefore(a.getExamEndTime());
+    }
+
+    private String escapeCsv(String value) {
+        if (value == null) {
+            return "";
+        }
+        boolean needsQuotes = value.contains(",")
+                || value.contains("\"")
+                || value.contains("\n")
+                || value.contains("\r");
+        String escaped = value.replace("\"", "\"\"");
+        return needsQuotes ? "\"" + escaped + "\"" : escaped;
     }
 }
