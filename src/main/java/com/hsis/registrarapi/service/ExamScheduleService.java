@@ -2,6 +2,8 @@ package com.hsis.registrarapi.service;
 
 import com.hsis.registrarapi.dto.ExamConflictMatrixDto;
 import com.hsis.registrarapi.dto.ExamRoomConflictDto;
+import com.hsis.registrarapi.dto.InstructorExamProctorSheetDto;
+import com.hsis.registrarapi.dto.ProctorRosterEntryDto;
 import com.hsis.registrarapi.dto.StudentExamAdmissionSlipDto;
 import com.hsis.registrarapi.dto.StudentExamConflictDto;
 import com.hsis.registrarapi.dto.StudentExamSlotDto;
@@ -14,7 +16,10 @@ import com.hsis.registrarapi.repository.CourseRepository;
 import com.hsis.registrarapi.repository.EnrollmentRepository;
 import com.hsis.registrarapi.repository.UserRepository;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.LocalDateTime;
 import java.util.ArrayList;
@@ -31,18 +36,26 @@ public class ExamScheduleService {
     private final UserRepository userRepository;
     private final AcademicTermRepository academicTermRepository;
     private final AcademicHoldService academicHoldService;
+    private final AuditLogService auditLogService;
+    private final TransactionTemplate requiresNewReadOnlyTx;
 
     public ExamScheduleService(
             CourseRepository courseRepository,
             EnrollmentRepository enrollmentRepository,
             UserRepository userRepository,
             AcademicTermRepository academicTermRepository,
-            AcademicHoldService academicHoldService) {
+            AcademicHoldService academicHoldService,
+            AuditLogService auditLogService,
+            PlatformTransactionManager transactionManager) {
         this.courseRepository = courseRepository;
         this.enrollmentRepository = enrollmentRepository;
         this.userRepository = userRepository;
         this.academicTermRepository = academicTermRepository;
         this.academicHoldService = academicHoldService;
+        this.auditLogService = auditLogService;
+        this.requiresNewReadOnlyTx = new TransactionTemplate(transactionManager);
+        this.requiresNewReadOnlyTx.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+        this.requiresNewReadOnlyTx.setReadOnly(true);
     }
 
     @Transactional(readOnly = true)
@@ -110,9 +123,7 @@ public class ExamScheduleService {
             if (list.size() < 2) continue;
 
             User student = studentsById.get(entry.getKey());
-            String displayName = (student.getFullName() != null && !student.getFullName().isBlank())
-                    ? student.getFullName()
-                    : student.getEmail();
+            String displayName = formatUserName(student);
 
             for (int i = 0; i < list.size(); i++) {
                 Course a = list.get(i);
@@ -162,12 +173,7 @@ public class ExamScheduleService {
         User student = userRepository.findByEmail(studentEmail)
                 .orElseThrow(() -> new RuntimeException("Student not found."));
 
-        boolean hasActiveHold = false;
-        try {
-            academicHoldService.assertNoActiveHolds(student.getId());
-        } catch (RuntimeException ex) {
-            hasActiveHold = true;
-        }
+        boolean hasActiveHold = hasStudentActiveHold(student.getId());
 
         List<Course> enrolledCourses = enrollmentRepository.findByUserId(student.getId()).stream()
                 .filter(e -> "ENROLLED".equalsIgnoreCase(e.getStatus()))
@@ -200,11 +206,7 @@ public class ExamScheduleService {
 
                     AcademicTerm t = course.getTerm();
                     User inst = course.getInstructor();
-                    String instName = inst != null
-                            ? ((inst.getFullName() != null && !inst.getFullName().isBlank())
-                                    ? inst.getFullName()
-                                    : inst.getEmail())
-                            : "TBA";
+                    String instName = inst != null ? formatUserName(inst) : "TBA";
 
                     return new StudentExamSlotDto(
                             course.getId(),
@@ -229,10 +231,6 @@ public class ExamScheduleService {
                         .thenComparing(StudentExamSlotDto::courseCode, String.CASE_INSENSITIVE_ORDER))
                 .toList();
 
-        String displayName = (student.getFullName() != null && !student.getFullName().isBlank())
-                ? student.getFullName()
-                : student.getEmail();
-
         String termLabel = "All Enrolled Semesters";
         if (termId != null) {
             termLabel = academicTermRepository.findById(termId)
@@ -242,7 +240,7 @@ public class ExamScheduleService {
 
         return new StudentExamAdmissionSlipDto(
                 student.getId(),
-                displayName,
+                formatUserName(student),
                 student.getEmail(),
                 termLabel,
                 hasActiveHold,
@@ -252,6 +250,117 @@ public class ExamScheduleService {
                 LocalDateTime.now(),
                 slots
         );
+    }
+
+    @Transactional(readOnly = true)
+    public List<InstructorExamProctorSheetDto> getInstructorExamSchedule(String instructorEmail) {
+        return courseRepository.findByInstructorEmail(instructorEmail).stream()
+                .map(course -> buildProctorSheetDto(course, false))
+                .sorted(Comparator
+                        .comparing(InstructorExamProctorSheetDto::scheduled).reversed()
+                        .thenComparing(InstructorExamProctorSheetDto::examDate, Comparator.nullsLast(Comparator.naturalOrder()))
+                        .thenComparing(InstructorExamProctorSheetDto::examStartTime, Comparator.nullsLast(Comparator.naturalOrder()))
+                        .thenComparing(InstructorExamProctorSheetDto::courseCode, String.CASE_INSENSITIVE_ORDER))
+                .toList();
+    }
+
+    @Transactional
+    public InstructorExamProctorSheetDto getProctorSignInSheet(
+            Long courseId,
+            String callerEmail,
+            boolean hasFullAccess) {
+        Course course = courseRepository.findById(courseId)
+                .orElseThrow(() -> new RuntimeException("Course not found."));
+
+        if (!hasFullAccess) {
+            boolean isAssignedInstructor = course.getInstructor() != null
+                    && course.getInstructor().getEmail() != null
+                    && course.getInstructor().getEmail().equalsIgnoreCase(callerEmail);
+            if (!isAssignedInstructor) {
+                throw new RuntimeException(
+                        "Access denied: You are not the assigned instructor for " + course.getCourseCode() + "."
+                );
+            }
+        }
+
+        InstructorExamProctorSheetDto sheet = buildProctorSheetDto(course, true);
+
+        auditLogService.log(
+                "PROCTOR_SHEET_GENERATED",
+                "Course",
+                "Generated exam proctor sign-in sheet for " + course.getCourseCode()
+                        + " (" + sheet.enrolledCount() + " student(s)) by " + callerEmail
+        );
+
+        return sheet;
+    }
+
+    private InstructorExamProctorSheetDto buildProctorSheetDto(Course course, boolean includeStudentList) {
+        List<Enrollment> enrolled = enrollmentRepository
+                .findByCourseIdAndStatusOrderByEnrollmentDateAsc(course.getId(), "ENROLLED");
+
+        List<ProctorRosterEntryDto> entries = enrolled.stream()
+                .map(enr -> {
+                    User student = enr.getUser();
+                    boolean holdActive = hasStudentActiveHold(student.getId());
+                    return new ProctorRosterEntryDto(
+                            enr.getId(),
+                            student.getId(),
+                            formatUserName(student),
+                            student.getEmail(),
+                            holdActive,
+                            enr.getEnrollmentDate()
+                    );
+                })
+                .sorted(Comparator
+                        .comparing(ProctorRosterEntryDto::studentName, String.CASE_INSENSITIVE_ORDER)
+                        .thenComparing(ProctorRosterEntryDto::studentEmail, String.CASE_INSENSITIVE_ORDER))
+                .toList();
+
+        int holdCount = (int) entries.stream().filter(ProctorRosterEntryDto::hasActiveHold).count();
+        int clearedCount = entries.size() - holdCount;
+
+        AcademicTerm term = course.getTerm();
+        User instructor = course.getInstructor();
+
+        return new InstructorExamProctorSheetDto(
+                course.getId(),
+                course.getCourseCode(),
+                course.getTitle(),
+                course.getCredits(),
+                term != null ? term.getCode() : null,
+                term != null ? term.getName() : null,
+                instructor != null ? formatUserName(instructor) : "TBA",
+                instructor != null ? instructor.getEmail() : null,
+                course.getExamDate(),
+                course.getExamStartTime(),
+                course.getExamEndTime(),
+                course.getExamRoom(),
+                isExamScheduled(course),
+                entries.size(),
+                clearedCount,
+                holdCount,
+                LocalDateTime.now(),
+                includeStudentList ? entries : List.of()
+        );
+    }
+
+    private boolean hasStudentActiveHold(Long studentId) {
+        try {
+            requiresNewReadOnlyTx.executeWithoutResult(status ->
+                    academicHoldService.assertNoActiveHolds(studentId)
+            );
+            return false;
+        } catch (RuntimeException ex) {
+            return true;
+        }
+    }
+
+    private String formatUserName(User user) {
+        if (user == null) return "TBA";
+        return (user.getFullName() != null && !user.getFullName().isBlank())
+                ? user.getFullName()
+                : user.getEmail();
     }
 
     private boolean isExamScheduled(Course c) {
