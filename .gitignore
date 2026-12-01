@@ -33,3 +33,7 @@ build/
 .vscode/
 .env
 *.env.local
+
+### Database Backups ###
+backups/
+*.sql
