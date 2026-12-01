@@ -67,6 +67,9 @@ public class EnrollmentService {
     private final CourseOverridePetitionRepository courseOverridePetitionRepository;
     private final GraduationPetitionRepository graduationPetitionRepository;
 
+    @Autowired(required = false)
+    private TuitionBillingService tuitionBillingService;
+
     public EnrollmentService(
             EnrollmentRepository enrollmentRepository,
             UserRepository userRepository,
@@ -284,6 +287,10 @@ public class EnrollmentService {
             enrollment.setReviewedAt(LocalDateTime.now());
             Enrollment saved = enrollmentRepository.save(enrollment);
 
+            if (tuitionBillingService != null) {
+                tuitionBillingService.assessEnrollmentApproval(saved, reviewerEmail);
+            }
+
             auditLogService.log(
                     "ENROLLMENT_APPROVED",
                     "Enrollment",
@@ -376,6 +383,10 @@ public class EnrollmentService {
         enrollment.setStatus("DROPPED");
         enrollmentRepository.save(enrollment);
 
+        if ("ENROLLED".equalsIgnoreCase(previousStatus) && tuitionBillingService != null) {
+            tuitionBillingService.assessEnrollmentDropCredit(enrollment, email);
+        }
+
         auditLogService.log(
                 "COURSE_DROPPED",
                 "Enrollment",
@@ -416,6 +427,10 @@ public class EnrollmentService {
                         : "Administrative drop processed by " + staffEmail
         );
         enrollmentRepository.save(enrollment);
+
+        if ("ENROLLED".equalsIgnoreCase(previousStatus) && tuitionBillingService != null) {
+            tuitionBillingService.assessEnrollmentDropCredit(enrollment, staffEmail);
+        }
 
         auditLogService.log(
                 "ADMIN_COURSE_DROPPED",

@@ -1,0 +1,10 @@
+package com.hsis.registrarapi.repository;
+
+import com.hsis.registrarapi.entity.TuitionCharge;
+import org.springframework.data.jpa.repository.JpaRepository;
+
+import java.util.List;
+
+public interface TuitionChargeRepository extends JpaRepository<TuitionCharge, Long> {
+    List<TuitionCharge> findByStudentIdOrderByCreatedAtDesc(Long studentId);
+}
