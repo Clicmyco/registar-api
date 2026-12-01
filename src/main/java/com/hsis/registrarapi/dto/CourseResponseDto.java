@@ -1,5 +1,6 @@
 package com.hsis.registrarapi.dto;
 
+import java.time.LocalDate;
 import java.time.LocalTime;
 
 public class CourseResponseDto {
@@ -22,6 +23,10 @@ public class CourseResponseDto {
     private Long instructorId;
     private String instructorName;
     private String instructorEmail;
+    private LocalDate examDate;
+    private LocalTime examStartTime;
+    private LocalTime examEndTime;
+    private String examRoom;
 
     public CourseResponseDto(
             Long id,
@@ -42,7 +47,7 @@ public class CourseResponseDto {
         this(id, courseCode, title, credits, maxCapacity, enrolledCount,
                 prerequisiteCourseCode, termId, termCode, termName,
                 meetingDays, startTime, endTime, room, waitlistCount,
-                null, null, null);
+                null, null, null, null, null, null, null);
     }
 
     public CourseResponseDto(
@@ -64,6 +69,36 @@ public class CourseResponseDto {
             Long instructorId,
             String instructorName,
             String instructorEmail) {
+        this(id, courseCode, title, credits, maxCapacity, enrolledCount,
+                prerequisiteCourseCode, termId, termCode, termName,
+                meetingDays, startTime, endTime, room, waitlistCount,
+                instructorId, instructorName, instructorEmail,
+                null, null, null, null);
+    }
+
+    public CourseResponseDto(
+            Long id,
+            String courseCode,
+            String title,
+            int credits,
+            int maxCapacity,
+            long enrolledCount,
+            String prerequisiteCourseCode,
+            Long termId,
+            String termCode,
+            String termName,
+            String meetingDays,
+            LocalTime startTime,
+            LocalTime endTime,
+            String room,
+            long waitlistCount,
+            Long instructorId,
+            String instructorName,
+            String instructorEmail,
+            LocalDate examDate,
+            LocalTime examStartTime,
+            LocalTime examEndTime,
+            String examRoom) {
         this.id = id;
         this.courseCode = courseCode;
         this.title = title;
@@ -82,6 +117,10 @@ public class CourseResponseDto {
         this.instructorId = instructorId;
         this.instructorName = instructorName;
         this.instructorEmail = instructorEmail;
+        this.examDate = examDate;
+        this.examStartTime = examStartTime;
+        this.examEndTime = examEndTime;
+        this.examRoom = examRoom;
     }
 
     public Long getId() { return id; }
@@ -102,4 +141,8 @@ public class CourseResponseDto {
     public Long getInstructorId() { return instructorId; }
     public String getInstructorName() { return instructorName; }
     public String getInstructorEmail() { return instructorEmail; }
+    public LocalDate getExamDate() { return examDate; }
+    public LocalTime getExamStartTime() { return examStartTime; }
+    public LocalTime getExamEndTime() { return examEndTime; }
+    public String getExamRoom() { return examRoom; }
 }

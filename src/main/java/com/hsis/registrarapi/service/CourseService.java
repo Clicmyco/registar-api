@@ -14,6 +14,8 @@ import com.hsis.registrarapi.repository.EnrollmentRepository;
 import com.hsis.registrarapi.repository.UserRepository;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import com.hsis.registrarapi.dto.UpdateExamScheduleRequestDto;
+
 
 import java.time.LocalDateTime;
 import java.util.ArrayList;
@@ -305,28 +307,90 @@ public class CourseService {
         return enrolledStudents.size();
     }
 
-    private CourseResponseDto mapToResponseDto(Course course) {
-        AcademicTerm term = course.getTerm();
-        User instructor = course.getInstructor();
-        return new CourseResponseDto(
-                course.getId(),
-                course.getCourseCode(),
-                course.getTitle(),
-                course.getCredits(),
-                course.getMaxCapacity(),
-                enrollmentRepository.countByCourseIdAndStatus(course.getId(), "ENROLLED"),
-                course.getPrerequisite() != null ? course.getPrerequisite().getCourseCode() : null,
-                term != null ? term.getId() : null,
-                term != null ? term.getCode() : null,
-                term != null ? term.getName() : null,
-                course.getMeetingDays(),
-                course.getStartTime(),
-                course.getEndTime(),
-                course.getRoom(),
-                enrollmentRepository.countByCourseIdAndStatus(course.getId(), "WAITLISTED"),
-                instructor != null ? instructor.getId() : null,
-                instructor != null ? instructor.getFullName() : null,
-                instructor != null ? instructor.getEmail() : null
+   private CourseResponseDto mapToResponseDto(Course course) {
+    AcademicTerm term = course.getTerm();
+    User instructor = course.getInstructor();
+    return new CourseResponseDto(
+            course.getId(),
+            course.getCourseCode(),
+            course.getTitle(),
+            course.getCredits(),
+            course.getMaxCapacity(),
+            enrollmentRepository.countByCourseIdAndStatus(course.getId(), "ENROLLED"),
+            course.getPrerequisite() != null ? course.getPrerequisite().getCourseCode() : null,
+            term != null ? term.getId() : null,
+            term != null ? term.getCode() : null,
+            term != null ? term.getName() : null,
+            course.getMeetingDays(),
+            course.getStartTime(),
+            course.getEndTime(),
+            course.getRoom(),
+            enrollmentRepository.countByCourseIdAndStatus(course.getId(), "WAITLISTED"),
+            instructor != null ? instructor.getId() : null,
+            instructor != null ? instructor.getFullName() : null,
+            instructor != null ? instructor.getEmail() : null,
+            course.getExamDate(),
+            course.getExamStartTime(),
+            course.getExamEndTime(),
+            course.getExamRoom()
+    );
+}
+
+    @Transactional
+public CourseResponseDto updateExamSchedule(
+        Long courseId,
+        UpdateExamScheduleRequestDto dto,
+        String staffEmail) {
+    Course course = courseRepository.findById(courseId)
+            .orElseThrow(() -> new RuntimeException("Course not found."));
+
+    boolean isClearing = dto.examDate() == null
+            && dto.examStartTime() == null
+            && dto.examEndTime() == null
+            && (dto.examRoom() == null || dto.examRoom().isBlank());
+
+    if (isClearing) {
+        course.setExamDate(null);
+        course.setExamStartTime(null);
+        course.setExamEndTime(null);
+        course.setExamRoom(null);
+        Course saved = courseRepository.save(course);
+
+        auditLogService.log(
+                "EXAM_SCHEDULE_UPDATED",
+                "Course",
+                "Cleared final exam schedule for " + saved.getCourseCode() + " by " + staffEmail
         );
+        return mapToResponseDto(saved);
     }
+
+    if (dto.examDate() == null || dto.examStartTime() == null || dto.examEndTime() == null) {
+        throw new RuntimeException("Exam date, start time, and end time are all required.");
+    }
+
+    if (!dto.examStartTime().isBefore(dto.examEndTime())) {
+        throw new RuntimeException("Exam end time must be after exam start time.");
+    }
+
+    String cleanRoom = (dto.examRoom() != null && !dto.examRoom().isBlank())
+            ? dto.examRoom().trim()
+            : null;
+
+    course.setExamDate(dto.examDate());
+    course.setExamStartTime(dto.examStartTime());
+    course.setExamEndTime(dto.examEndTime());
+    course.setExamRoom(cleanRoom);
+
+    Course saved = courseRepository.save(course);
+
+    auditLogService.log(
+            "EXAM_SCHEDULE_UPDATED",
+            "Course",
+            "Scheduled final exam for " + saved.getCourseCode() + " on " + dto.examDate()
+                    + " (" + dto.examStartTime() + "-" + dto.examEndTime()
+                    + (cleanRoom != null ? ", " + cleanRoom : "") + ") by " + staffEmail
+    );
+
+    return mapToResponseDto(saved);
+}
 }

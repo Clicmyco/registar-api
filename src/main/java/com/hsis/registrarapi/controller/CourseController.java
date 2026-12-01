@@ -12,6 +12,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.*;
+import com.hsis.registrarapi.dto.UpdateExamScheduleRequestDto;
 
 import java.security.Principal;
 import java.util.List;
@@ -75,6 +76,21 @@ public class CourseController {
             return ResponseEntity.badRequest().body(e.getMessage());
         }
     }
+
+    @PatchMapping("/{courseId}/exam-schedule")
+@PreAuthorize("hasAnyRole('ADMIN', 'REGISTRAR')")
+public ResponseEntity<?> updateExamSchedule(
+        @PathVariable Long courseId,
+        @Valid @RequestBody UpdateExamScheduleRequestDto request,
+        Principal principal) {
+    try {
+        return ResponseEntity.ok(
+                courseService.updateExamSchedule(courseId, request, principal.getName())
+        );
+    } catch (RuntimeException e) {
+        return ResponseEntity.badRequest().body(e.getMessage());
+    }
+}
 
     @PostMapping("/{courseId}/announcements")
     @PreAuthorize("hasAnyRole('INSTRUCTOR', 'ADMIN', 'REGISTRAR')")
