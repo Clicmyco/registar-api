@@ -81,6 +81,14 @@ public class AcademicTermService {
         AcademicTerm term = termRepository.findById(termId)
                 .orElseThrow(() -> new RuntimeException("Academic term not found."));
 
+        if (request.name() != null) {
+            String trimmedName = request.name().trim();
+            if (trimmedName.isEmpty()) {
+                throw new RuntimeException("Academic term name cannot be blank.");
+            }
+            term.setName(trimmedName);
+        }
+
         if (Boolean.TRUE.equals(request.active()) && !term.isActive()) {
             deactivateAllTerms();
             term.setActive(true);
@@ -92,7 +100,9 @@ public class AcademicTermService {
             term.setRegistrationOpen(request.registrationOpen());
         }
 
-        if (request.addDropDeadline() != null) {
+        if (Boolean.TRUE.equals(request.clearAddDropDeadline())) {
+            term.setAddDropDeadline(null);
+        } else if (request.addDropDeadline() != null) {
             term.setAddDropDeadline(request.addDropDeadline());
         }
 
@@ -101,8 +111,10 @@ public class AcademicTermService {
         auditLogService.log(
                 "TERM_UPDATED",
                 "AcademicTerm",
-                "Updated " + saved.getCode() + " [Active=" + saved.isActive()
-                        + ", RegistrationOpen=" + saved.isRegistrationOpen() + "]"
+                "Updated " + saved.getCode() + " (" + saved.getName() + ") [Active=" + saved.isActive()
+                        + ", RegistrationOpen=" + saved.isRegistrationOpen()
+                        + ", AddDropDeadline=" + (saved.getAddDropDeadline() != null ? saved.getAddDropDeadline() : "NONE")
+                        + "]"
         );
         return saved;
     }
