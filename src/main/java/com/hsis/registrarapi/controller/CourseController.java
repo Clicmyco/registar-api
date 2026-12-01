@@ -3,6 +3,7 @@ package com.hsis.registrarapi.controller;
 import com.hsis.registrarapi.dto.CourseDto;
 import com.hsis.registrarapi.dto.CourseResponseDto;
 import com.hsis.registrarapi.dto.SectionAnnouncementRequestDto;
+import com.hsis.registrarapi.dto.UpdateCourseSectionRequestDto;
 import com.hsis.registrarapi.entity.Course;
 import com.hsis.registrarapi.service.CourseService;
 import jakarta.validation.Valid;
@@ -54,6 +55,25 @@ public class CourseController {
             @RequestBody(required = false) Map<String, Long> body) {
         Long instructorId = (body != null) ? body.get("instructorId") : null;
         return ResponseEntity.ok(courseService.assignInstructor(courseId, instructorId));
+    }
+
+    @PatchMapping("/{courseId}/section")
+    @PreAuthorize("hasAnyRole('ADMIN', 'REGISTRAR')")
+    public ResponseEntity<?> updateCourseSection(
+            @PathVariable Long courseId,
+            @Valid @RequestBody UpdateCourseSectionRequestDto request,
+            Principal principal) {
+        try {
+            return ResponseEntity.ok(
+                    courseService.updateSectionAndPromoteWaitlist(
+                            courseId,
+                            request,
+                            principal.getName()
+                    )
+            );
+        } catch (RuntimeException e) {
+            return ResponseEntity.badRequest().body(e.getMessage());
+        }
     }
 
     @PostMapping("/{courseId}/announcements")

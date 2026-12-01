@@ -2,6 +2,8 @@ package com.hsis.registrarapi.service;
 
 import com.hsis.registrarapi.dto.CourseDto;
 import com.hsis.registrarapi.dto.CourseResponseDto;
+import com.hsis.registrarapi.dto.SectionUpdateResponseDto;
+import com.hsis.registrarapi.dto.UpdateCourseSectionRequestDto;
 import com.hsis.registrarapi.entity.AcademicTerm;
 import com.hsis.registrarapi.entity.Course;
 import com.hsis.registrarapi.entity.Enrollment;
@@ -13,6 +15,8 @@ import com.hsis.registrarapi.repository.UserRepository;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.LocalDateTime;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.stream.Collectors;
@@ -97,6 +101,109 @@ public class CourseService {
         );
 
         return saved;
+    }
+
+    @Transactional
+    public SectionUpdateResponseDto updateSectionAndPromoteWaitlist(
+            Long courseId,
+            UpdateCourseSectionRequestDto dto,
+            String staffEmail) {
+        Course course = courseRepository.findById(courseId)
+                .orElseThrow(() -> new RuntimeException("Course not found."));
+
+        if (dto.startTime() != null && dto.endTime() != null
+                && !dto.startTime().isBefore(dto.endTime())) {
+            throw new RuntimeException("Course end time must be after start time.");
+        }
+
+        int newCapacity = dto.maxCapacity();
+        long activeEnrolled = enrollmentRepository.countByCourseIdAndStatus(courseId, "ENROLLED");
+        long pendingApproval = enrollmentRepository.countByCourseIdAndStatus(courseId, "PENDING_APPROVAL");
+        long committedSeats = activeEnrolled + pendingApproval;
+
+        if (newCapacity < committedSeats) {
+            throw new RuntimeException(
+                    "Cannot reduce capacity to " + newCapacity + ": "
+                            + activeEnrolled + " enrolled and " + pendingApproval
+                            + " pending approval currently occupy " + committedSeats + " seat(s)."
+            );
+        }
+
+        int previousCapacity = course.getMaxCapacity();
+        course.setMaxCapacity(newCapacity);
+        course.setMeetingDays(
+                dto.meetingDays() != null && !dto.meetingDays().isBlank()
+                        ? dto.meetingDays().trim().toUpperCase()
+                        : null
+        );
+        course.setStartTime(dto.startTime());
+        course.setEndTime(dto.endTime());
+        course.setRoom(
+                dto.room() != null && !dto.room().isBlank()
+                        ? dto.room().trim()
+                        : null
+        );
+
+        Course saved = courseRepository.save(course);
+
+        int openHeadroom = (int) Math.max(0, newCapacity - committedSeats);
+        List<String> promotedEmails = new ArrayList<>();
+
+        if (openHeadroom > 0) {
+            List<Enrollment> waitlistQueue = enrollmentRepository
+                    .findByCourseIdAndStatusOrderByEnrollmentDateAsc(courseId, "WAITLISTED");
+
+            int promoteCount = Math.min(openHeadroom, waitlistQueue.size());
+            LocalDateTime now = LocalDateTime.now();
+
+            for (int i = 0; i < promoteCount; i++) {
+                Enrollment candidate = waitlistQueue.get(i);
+                candidate.setStatus("PENDING_APPROVAL");
+                candidate.setEnrollmentDate(now);
+                candidate.setAdvisorNote("Auto-promoted from waitlist upon section capacity expansion");
+                enrollmentRepository.save(candidate);
+
+                String studentEmail = candidate.getUser().getEmail();
+                promotedEmails.add(studentEmail);
+
+                auditLogService.log(
+                        "WAITLIST_PROMOTED",
+                        "Enrollment",
+                        "Auto-promoted " + studentEmail + " from waitlist to PENDING_APPROVAL for "
+                                + saved.getCourseCode() + " (capacity " + previousCapacity + " -> " + newCapacity + ")"
+                );
+
+                notificationService.createNotification(
+                        candidate.getUser(),
+                        "Waitlist Seat Opened: " + saved.getCourseCode(),
+                        "Additional seats opened in " + saved.getCourseCode() + " (" + saved.getTitle()
+                                + "). Your enrollment has been promoted from the waitlist to Pending Advisor Approval.",
+                        "WAITLIST_PROMOTED"
+                );
+            }
+        }
+
+        auditLogService.log(
+                "COURSE_SECTION_UPDATED",
+                "Course",
+                "Updated section " + saved.getCourseCode() + " (capacity: "
+                        + previousCapacity + " -> " + newCapacity
+                        + ", auto-promoted: " + promotedEmails.size() + ") by " + staffEmail
+        );
+
+        String summaryMessage = promotedEmails.isEmpty()
+                ? "Updated section " + saved.getCourseCode() + " (capacity: " + newCapacity + ")."
+                : "Updated section " + saved.getCourseCode() + " (capacity: " + newCapacity
+                        + ") and auto-promoted " + promotedEmails.size() + " waitlisted student(s) in FIFO order.";
+
+        return new SectionUpdateResponseDto(
+                mapToResponseDto(saved),
+                previousCapacity,
+                newCapacity,
+                promotedEmails.size(),
+                promotedEmails,
+                summaryMessage
+        );
     }
 
     @Transactional(readOnly = true)
