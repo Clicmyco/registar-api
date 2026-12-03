@@ -27,78 +27,70 @@ public class CourseResponseDto {
     private LocalTime examStartTime;
     private LocalTime examEndTime;
     private String examRoom;
+    private String targetBatch;
+    private String degreeLevel;
+    private String departmentCode;
 
     public CourseResponseDto(
-            Long id,
-            String courseCode,
-            String title,
-            int credits,
-            int maxCapacity,
-            long enrolledCount,
-            String prerequisiteCourseCode,
-            Long termId,
-            String termCode,
-            String termName,
-            String meetingDays,
-            LocalTime startTime,
-            LocalTime endTime,
-            String room,
-            long waitlistCount) {
+            Long id, String courseCode, String title, int credits, int maxCapacity,
+            long enrolledCount, String prerequisiteCourseCode, Long termId, String termCode,
+            String termName, String meetingDays, LocalTime startTime, LocalTime endTime,
+            String room, long waitlistCount) {
         this(id, courseCode, title, credits, maxCapacity, enrolledCount,
                 prerequisiteCourseCode, termId, termCode, termName,
                 meetingDays, startTime, endTime, room, waitlistCount,
-                null, null, null, null, null, null, null);
+                null, null, null, null, null, null, null, null, null, null);
     }
 
     public CourseResponseDto(
-            Long id,
-            String courseCode,
-            String title,
-            int credits,
-            int maxCapacity,
-            long enrolledCount,
-            String prerequisiteCourseCode,
-            Long termId,
-            String termCode,
-            String termName,
-            String meetingDays,
-            LocalTime startTime,
-            LocalTime endTime,
-            String room,
-            long waitlistCount,
-            Long instructorId,
-            String instructorName,
+            Long id, String courseCode, String title, int credits, int maxCapacity,
+            long enrolledCount, String prerequisiteCourseCode, Long termId, String termCode,
+            String termName, String meetingDays, LocalTime startTime, LocalTime endTime,
+            String room, long waitlistCount, Long instructorId, String instructorName,
             String instructorEmail) {
         this(id, courseCode, title, credits, maxCapacity, enrolledCount,
                 prerequisiteCourseCode, termId, termCode, termName,
                 meetingDays, startTime, endTime, room, waitlistCount,
                 instructorId, instructorName, instructorEmail,
-                null, null, null, null);
+                null, null, null, null, null, null, null);
     }
 
     public CourseResponseDto(
-            Long id,
-            String courseCode,
-            String title,
-            int credits,
-            int maxCapacity,
-            long enrolledCount,
-            String prerequisiteCourseCode,
-            Long termId,
-            String termCode,
-            String termName,
-            String meetingDays,
-            LocalTime startTime,
-            LocalTime endTime,
-            String room,
-            long waitlistCount,
-            Long instructorId,
-            String instructorName,
-            String instructorEmail,
-            LocalDate examDate,
-            LocalTime examStartTime,
-            LocalTime examEndTime,
-            String examRoom) {
+            Long id, String courseCode, String title, int credits, int maxCapacity,
+            long enrolledCount, String prerequisiteCourseCode, Long termId, String termCode,
+            String termName, String meetingDays, LocalTime startTime, LocalTime endTime,
+            String room, long waitlistCount, Long instructorId, String instructorName,
+            String instructorEmail, LocalDate examDate, LocalTime examStartTime,
+            LocalTime examEndTime, String examRoom) {
+        this(id, courseCode, title, credits, maxCapacity, enrolledCount,
+                prerequisiteCourseCode, termId, termCode, termName,
+                meetingDays, startTime, endTime, room, waitlistCount,
+                instructorId, instructorName, instructorEmail,
+                examDate, examStartTime, examEndTime, examRoom, null, null, null);
+    }
+
+    public CourseResponseDto(
+            Long id, String courseCode, String title, int credits, int maxCapacity,
+            long enrolledCount, String prerequisiteCourseCode, Long termId, String termCode,
+            String termName, String meetingDays, LocalTime startTime, LocalTime endTime,
+            String room, long waitlistCount, Long instructorId, String instructorName,
+            String instructorEmail, LocalDate examDate, LocalTime examStartTime,
+            LocalTime examEndTime, String examRoom, String targetBatch) {
+        this(id, courseCode, title, credits, maxCapacity, enrolledCount,
+                prerequisiteCourseCode, termId, termCode, termName,
+                meetingDays, startTime, endTime, room, waitlistCount,
+                instructorId, instructorName, instructorEmail,
+                examDate, examStartTime, examEndTime, examRoom, targetBatch, null, null);
+    }
+
+    public CourseResponseDto(
+            Long id, String courseCode, String title, int credits, int maxCapacity,
+            long enrolledCount, String prerequisiteCourseCode, Long termId, String termCode,
+            String termName, String meetingDays, LocalTime startTime, LocalTime endTime,
+            String room, long waitlistCount, Long instructorId, String instructorName,
+            String instructorEmail, LocalDate examDate, LocalTime examStartTime,
+            LocalTime examEndTime, String examRoom, String targetBatch,
+            String degreeLevel, String departmentCode) {
         this.id = id;
         this.courseCode = courseCode;
         this.title = title;
@@ -121,6 +113,9 @@ public class CourseResponseDto {
         this.examStartTime = examStartTime;
         this.examEndTime = examEndTime;
         this.examRoom = examRoom;
+        this.targetBatch = targetBatch;
+        this.degreeLevel = degreeLevel;
+        this.departmentCode = departmentCode;
     }
 
     public Long getId() { return id; }
@@ -145,4 +140,7 @@ public class CourseResponseDto {
     public LocalTime getExamStartTime() { return examStartTime; }
     public LocalTime getExamEndTime() { return examEndTime; }
     public String getExamRoom() { return examRoom; }
+    public String getTargetBatch() { return targetBatch; }
+    public String getDegreeLevel() { return degreeLevel; }
+    public String getDepartmentCode() { return departmentCode; }
 }

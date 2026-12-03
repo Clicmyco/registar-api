@@ -5,28 +5,48 @@ import com.hsis.registrarapi.dto.UpdateProfileRequest;
 import com.hsis.registrarapi.dto.UserLoginDto;
 import com.hsis.registrarapi.dto.UserProfileDto;
 import com.hsis.registrarapi.dto.UserRegistrationDto;
+import com.hsis.registrarapi.entity.AcademicTerm;
 import com.hsis.registrarapi.entity.Role;
 import com.hsis.registrarapi.entity.User;
+import com.hsis.registrarapi.repository.AcademicTermRepository;
 import com.hsis.registrarapi.repository.RoleRepository;
 import com.hsis.registrarapi.repository.UserRepository;
 import com.hsis.registrarapi.security.JwtUtil;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.security.SecureRandom;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 @Service
 public class UserService {
+
+    private static final int MAX_STUDENTS_PER_COHORT = 50;
+    private static final Pattern YEAR_PATTERN = Pattern.compile("(20\\d{2})");
+
+    private static final Map<String, Set<String>> ALLOWED_PROGRAM_DEPARTMENTS = Map.of(
+            "UG", Set.of("SE", "CS"),
+            "PG", Set.of("CYS", "IS", "CS")
+    );
+
     private final JwtUtil jwtUtil;
     private final UserRepository userRepository;
     private final RoleRepository roleRepository;
     private final PasswordEncoder passwordEncoder;
     private final EmailService emailService;
+
+    @Autowired(required = false)
+    private AcademicTermRepository academicTermRepository;
 
     public UserService(
             UserRepository userRepository,
@@ -41,17 +61,50 @@ public class UserService {
         this.emailService = emailService;
     }
 
+    @Transactional
     public User registerUser(UserRegistrationDto registrationData) {
+        AcademicTerm activeTerm = academicTermRepository != null
+                ? academicTermRepository.findByActiveTrue().orElse(null)
+                : null;
+
+        if (activeTerm != null && !activeTerm.isNewIntakeOpen()) {
+            throw new RuntimeException(
+                    "New student registration is closed during " + activeTerm.getName()
+                    + " (Cycle 2: Returning Students Only). Newcomer intake opens at the start of the academic year."
+            );
+        }
+
         Optional<User> existingUser = userRepository.findByEmail(registrationData.getEmail());
         if (existingUser.isPresent()) {
             throw new RuntimeException("A user with this email already exists!");
         }
 
-        User newUser = new User();
-        newUser.setEmail(registrationData.getEmail());
+        if (registrationData.getFirstName() == null || registrationData.getFirstName().isBlank() ||
+            registrationData.getLastName() == null || registrationData.getLastName().isBlank()) {
+            throw new RuntimeException("First name and last name are required.");
+        }
 
-        String scrambledPassword = passwordEncoder.encode(registrationData.getPassword());
-        newUser.setPasswordHash(scrambledPassword);
+        String level = (registrationData.getDegreeLevel() != null && !registrationData.getDegreeLevel().isBlank())
+                ? registrationData.getDegreeLevel().trim().toUpperCase()
+                : "UG";
+        String dept = (registrationData.getDepartmentCode() != null && !registrationData.getDepartmentCode().isBlank())
+                ? registrationData.getDepartmentCode().trim().toUpperCase()
+                : "CS";
+
+        Set<String> validDepts = ALLOWED_PROGRAM_DEPARTMENTS.get(level);
+        if (validDepts == null) {
+            throw new RuntimeException("Invalid degree level '" + level + "'. Allowed values: UG, PG.");
+        }
+        if (!validDepts.contains(dept)) {
+            throw new RuntimeException(
+                    "Department '" + dept + "' is not offered under " + level
+                    + ". Allowed departments for " + level + ": " + String.join(", ", validDepts) + "."
+            );
+        }
+
+        User newUser = new User();
+        newUser.setEmail(registrationData.getEmail().trim());
+        newUser.setPasswordHash(passwordEncoder.encode(registrationData.getPassword()));
 
         Role studentRole = roleRepository.findByName("ROLE_STUDENT")
                 .orElseGet(() -> {
@@ -61,19 +114,43 @@ public class UserService {
                 });
 
         newUser.getRoles().add(studentRole);
-
-        if (registrationData.getFirstName() == null || registrationData.getFirstName().isBlank() ||
-            registrationData.getLastName() == null || registrationData.getLastName().isBlank()) {
-            throw new RuntimeException("First name and last name are required.");
-        }
-
         newUser.setFirstName(registrationData.getFirstName().trim());
         newUser.setMiddleName(
-            registrationData.getMiddleName() != null ? registrationData.getMiddleName().trim() : ""
+                registrationData.getMiddleName() != null ? registrationData.getMiddleName().trim() : ""
         );
         newUser.setLastName(registrationData.getLastName().trim());
+        newUser.setDegreeLevel(level);
+        newUser.setDepartmentCode(dept);
+        newUser.setBatch(generateNextIntakeBatch(level, dept, activeTerm));
 
         return userRepository.save(newUser);
+    }
+
+    private String generateNextIntakeBatch(String level, String dept, AcademicTerm activeTerm) {
+        int intakeYear = resolveIntakeYear(activeTerm);
+        String basePrefix = level + "-" + dept + "-" + intakeYear + "-";
+
+        List<User> allUsers = userRepository.findAll();
+        for (char section = 'A'; section <= 'Z'; section++) {
+            String candidateBatch = basePrefix + section;
+            long countInSection = allUsers.stream()
+                    .filter(u -> u.getBatch() != null && candidateBatch.equalsIgnoreCase(u.getBatch().trim()))
+                    .count();
+            if (countInSection < MAX_STUDENTS_PER_COHORT) {
+                return candidateBatch;
+            }
+        }
+        return basePrefix + "Z";
+    }
+
+    private int resolveIntakeYear(AcademicTerm activeTerm) {
+        if (activeTerm != null && activeTerm.getCode() != null) {
+            Matcher matcher = YEAR_PATTERN.matcher(activeTerm.getCode());
+            if (matcher.find()) {
+                return Integer.parseInt(matcher.group(1));
+            }
+        }
+        return LocalDate.now().getYear();
     }
 
     public String loginUser(UserLoginDto loginData) {
@@ -148,7 +225,8 @@ public class UserService {
                 user.getLastName(),
                 user.getFullName(),
                 roleNames,
-                null
+                null,
+                user.getBatch()
         );
     }
 
@@ -186,7 +264,8 @@ public class UserService {
                 saved.getLastName(),
                 saved.getFullName(),
                 roleNames,
-                refreshedToken
+                refreshedToken,
+                saved.getBatch()
         );
     }
 

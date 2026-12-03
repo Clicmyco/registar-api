@@ -49,6 +49,21 @@ public class EnrollmentController {
         }
     }
 
+    // Students can register for all courses assigned to their cohort batch in one click
+    @PreAuthorize("hasRole('STUDENT')")
+    @PostMapping("/enroll-batch")
+    public ResponseEntity<?> enrollInMyBatch(
+            @RequestParam(required = false) Long termId,
+            Principal principal) {
+        try {
+            return ResponseEntity.ok(
+                    enrollmentService.enrollStudentBatch(principal.getName(), termId)
+            );
+        } catch (RuntimeException e) {
+            return ResponseEntity.badRequest().body(e.getMessage());
+        }
+    }
+
     // Students can view only their own enrolled courses
     @PreAuthorize("hasRole('STUDENT')")
     @GetMapping("/my-courses")

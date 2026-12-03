@@ -65,6 +65,20 @@ public class CourseService {
         newCourse.setTitle(courseData.getTitle());
         newCourse.setCredits(courseData.getCredits());
         newCourse.setMaxCapacity(courseData.getMaxCapacity());
+        newCourse.setTargetBatch(courseData.getTargetBatch());
+        String resolvedLevel = courseData.getDegreeLevel();
+      String resolvedDept = courseData.getDepartmentCode();
+      if ((resolvedDept == null || resolvedDept.isBlank()) && newCourse.getTargetBatch() != null) {
+          String[] parts = newCourse.getTargetBatch().split("-");
+          if (parts.length >= 2 && (parts[0].equals("UG") || parts[0].equals("PG"))) {
+              resolvedLevel = parts[0];
+              if (!parts[1].equals("ALL")) {
+                  resolvedDept = parts[1];
+              }
+          }
+      }
+      newCourse.setDegreeLevel(resolvedLevel);
+      newCourse.setDepartmentCode(resolvedDept);
 
         if (courseData.getMeetingDays() != null && !courseData.getMeetingDays().isBlank()) {
             newCourse.setMeetingDays(courseData.getMeetingDays().trim().toUpperCase());
@@ -145,6 +159,7 @@ public class CourseService {
                         ? dto.room().trim()
                         : null
         );
+        course.setTargetBatch(dto.targetBatch());
 
         Course saved = courseRepository.save(course);
 
@@ -307,34 +322,46 @@ public class CourseService {
         return enrolledStudents.size();
     }
 
-   private CourseResponseDto mapToResponseDto(Course course) {
-    AcademicTerm term = course.getTerm();
-    User instructor = course.getInstructor();
-    return new CourseResponseDto(
-            course.getId(),
-            course.getCourseCode(),
-            course.getTitle(),
-            course.getCredits(),
-            course.getMaxCapacity(),
-            enrollmentRepository.countByCourseIdAndStatus(course.getId(), "ENROLLED"),
-            course.getPrerequisite() != null ? course.getPrerequisite().getCourseCode() : null,
-            term != null ? term.getId() : null,
-            term != null ? term.getCode() : null,
-            term != null ? term.getName() : null,
-            course.getMeetingDays(),
-            course.getStartTime(),
-            course.getEndTime(),
-            course.getRoom(),
-            enrollmentRepository.countByCourseIdAndStatus(course.getId(), "WAITLISTED"),
-            instructor != null ? instructor.getId() : null,
-            instructor != null ? instructor.getFullName() : null,
-            instructor != null ? instructor.getEmail() : null,
-            course.getExamDate(),
-            course.getExamStartTime(),
-            course.getExamEndTime(),
-            course.getExamRoom()
-    );
-}
+  private CourseResponseDto mapToResponseDto(Course course) {
+      AcademicTerm term = course.getTerm();
+      User instructor = course.getInstructor();
+      String level = course.getDegreeLevel();
+      String dept = course.getDepartmentCode();
+      if ((dept == null || dept.isBlank()) && course.getTargetBatch() != null) {
+          String[] parts = course.getTargetBatch().split("-");
+          if (parts.length >= 2 && (parts[0].equals("UG") || parts[0].equals("PG"))) {
+              if (level == null || level.isBlank()) level = parts[0];
+              if (!parts[1].equals("ALL")) dept = parts[1];
+          }
+      }
+      return new CourseResponseDto(
+              course.getId(),
+              course.getCourseCode(),
+              course.getTitle(),
+              course.getCredits(),
+              course.getMaxCapacity(),
+              enrollmentRepository.countByCourseIdAndStatus(course.getId(), "ENROLLED"),
+              course.getPrerequisite() != null ? course.getPrerequisite().getCourseCode() : null,
+              term != null ? term.getId() : null,
+              term != null ? term.getCode() : null,
+              term != null ? term.getName() : null,
+              course.getMeetingDays(),
+              course.getStartTime(),
+              course.getEndTime(),
+              course.getRoom(),
+              enrollmentRepository.countByCourseIdAndStatus(course.getId(), "WAITLISTED"),
+              instructor != null ? instructor.getId() : null,
+              instructor != null ? instructor.getFullName() : null,
+              instructor != null ? instructor.getEmail() : null,
+              course.getExamDate(),
+              course.getExamStartTime(),
+              course.getExamEndTime(),
+              course.getExamRoom(),
+              course.getTargetBatch(),
+              level,
+              dept
+      );
+  }
 
     @Transactional
 public CourseResponseDto updateExamSchedule(

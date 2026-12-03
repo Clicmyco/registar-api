@@ -7,9 +7,19 @@ public record TermStatusUpdateRequest(
         Boolean registrationOpen,
         LocalDate addDropDeadline,
         String name,
-        Boolean clearAddDropDeadline
+        Boolean clearAddDropDeadline,
+        Boolean newIntakeOpen
 ) {
     public TermStatusUpdateRequest(Boolean active, Boolean registrationOpen, LocalDate addDropDeadline) {
-        this(active, registrationOpen, addDropDeadline, null, false);
+        this(active, registrationOpen, addDropDeadline, null, false, null);
+    }
+
+    public TermStatusUpdateRequest(
+            Boolean active,
+            Boolean registrationOpen,
+            LocalDate addDropDeadline,
+            String name,
+            Boolean clearAddDropDeadline) {
+        this(active, registrationOpen, addDropDeadline, name, clearAddDropDeadline, null);
     }
 }

@@ -1,5 +1,6 @@
 package com.hsis.registrarapi.service;
 
+import com.hsis.registrarapi.dto.BatchEnrollmentResultDto;
 import com.hsis.registrarapi.dto.CourseRosterDto;
 import com.hsis.registrarapi.dto.EnrollmentResponseDto;
 import com.hsis.registrarapi.dto.PendingEnrollmentDto;
@@ -28,7 +29,9 @@ import java.security.NoSuchAlgorithmException;
 import java.security.SecureRandom;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -123,15 +126,53 @@ public class EnrollmentService {
         User user = userRepository.findByEmail(email)
                 .orElseThrow(() -> new RuntimeException("User not found"));
 
+        // 0a. Enforce active holds
         academicHoldService.assertNoActiveHolds(user.getId());
 
         Course course = courseRepository.findById(courseId)
                 .orElseThrow(() -> new RuntimeException("Course not found"));
 
+        // 0b. Enforce UG strict cohort isolation vs. PG cohort + modular elective rules
+        String studentBatch = user.getBatch();
+        String requiredBatch = course.getTargetBatch();
+        if (studentBatch != null && !studentBatch.isBlank()) {
+            assertNoAcademicFaults(user);
+            String normStudentBatch = studentBatch.trim().toUpperCase();
+            String normRequiredBatch = requiredBatch != null ? requiredBatch.trim().toUpperCase() : "";
+
+            boolean exactCohortMatch = !normRequiredBatch.isEmpty()
+                    && normRequiredBatch.equals(normStudentBatch);
+            boolean pgModularElectiveMatch = false;
+            if (isPostgraduate(user) && !normRequiredBatch.isEmpty()) {
+                String deptPrefix = resolvePgDepartmentPrefix(user);
+                pgModularElectiveMatch = normRequiredBatch.equals("PG-ALL")
+                        || (!deptPrefix.isEmpty() && normRequiredBatch.equals(deptPrefix + "-ELECTIVE"));
+            }
+
+            String studentDept = resolveDepartmentCode(user);
+            String courseDept = course.getDepartmentCode() != null
+                    ? course.getDepartmentCode().trim().toUpperCase()
+                    : "";
+            boolean departmentAddDropMatch = normRequiredBatch.isEmpty()
+                    && !studentDept.isEmpty()
+                    && studentDept.equals(courseDept);
+
+            if (!exactCohortMatch && !pgModularElectiveMatch && !departmentAddDropMatch) {
+                throw new RuntimeException(
+                        isPostgraduate(user)
+                                ? "Program restriction: Your postgraduate account (" + normStudentBatch
+                                  + ") may only register for courses published to your cohort or "
+                                  + resolvePgDepartmentPrefix(user) + " department courses."
+                                : "Batch restriction: Your undergraduate account belongs to Batch " + normStudentBatch
+                                  + ", and you may only register for your batch or Software/CS department courses."
+                );
+            }
+          
+        }
         Optional<Enrollment> existingEnrollment =
                 enrollmentRepository.findByUserIdAndCourseId(user.getId(), course.getId());
 
-        // 0. Check registration window for the course's term (or active term fallback)
+        // 0c. Check registration window and cycle eligibility for the course's term
         AcademicTerm targetTerm = course.getTerm() != null
                 ? course.getTerm()
                 : academicTermRepository.findByActiveTrue().orElse(null);
@@ -141,6 +182,8 @@ public class EnrollmentService {
                     "Registration is currently closed for " + targetTerm.getName() + "."
             );
         }
+
+        assertStudentEligibleForTermCycle(user, targetTerm);
 
         // 1. Block if already ENROLLED, PENDING_APPROVAL, or WAITLISTED
         if (existingEnrollment.isPresent()) {
@@ -156,9 +199,9 @@ public class EnrollmentService {
             }
         }
 
-        // 2a. Enforce semester credit limit (19 default, or higher if CREDIT_OVERLOAD approved)
+        // 2a. Enforce semester credit limit (19 UG / 12 PG default, or higher if CREDIT_OVERLOAD approved)
         Long targetTermId = targetTerm != null ? targetTerm.getId() : null;
-        int effectiveMaxCredits = getEffectiveSemesterCreditLimit(user.getId(), targetTermId);
+        int effectiveMaxCredits = getEffectiveSemesterCreditLimit(user, targetTermId);
 
         int currentCredits = enrollmentRepository.findByUserId(user.getId()).stream()
                 .filter(e -> "ENROLLED".equalsIgnoreCase(e.getStatus())
@@ -232,6 +275,133 @@ public class EnrollmentService {
         );
 
         return saved;
+    }
+
+    @Transactional
+    public BatchEnrollmentResultDto enrollStudentBatch(String email, Long termId) {
+        User user = userRepository.findByEmail(email)
+                .orElseThrow(() -> new RuntimeException("User not found"));
+
+        String rawBatch = user.getBatch();
+        if (rawBatch == null || rawBatch.isBlank()) {
+            throw new RuntimeException(
+                    "Your student account is not assigned to a batch yet. Contact the Registrar to assign your cohort batch."
+            );
+        }
+        String studentBatch = rawBatch.trim().toUpperCase();
+
+        academicHoldService.assertNoActiveHolds(user.getId());
+        assertNoAcademicFaults(user);
+
+        AcademicTerm targetTerm = termId != null
+                ? academicTermRepository.findById(termId)
+                        .orElseThrow(() -> new RuntimeException("Academic term not found."))
+                : academicTermRepository.findByActiveTrue().orElse(null);
+
+        if (targetTerm != null && !targetTerm.isRegistrationOpen()) {
+            throw new RuntimeException(
+                    "Registration is currently closed for " + targetTerm.getName() + "."
+            );
+        }
+
+        assertStudentEligibleForTermCycle(user, targetTerm);
+
+        Long resolvedTermId = targetTerm != null ? targetTerm.getId() : null;
+        List<Course> batchCourses = courseRepository.findAll().stream()
+                .filter(c -> c.getTargetBatch() != null
+                        && studentBatch.equalsIgnoreCase(c.getTargetBatch().trim()))
+                .filter(c -> resolvedTermId == null
+                        || (c.getTerm() != null && resolvedTermId.equals(c.getTerm().getId())))
+                .sorted(Comparator.comparing(Course::getCourseCode, String.CASE_INSENSITIVE_ORDER))
+                .toList();
+
+        if (batchCourses.isEmpty()) {
+            throw new RuntimeException(
+                    "No courses are assigned to Batch " + studentBatch
+                    + (targetTerm != null ? " in " + targetTerm.getName() : "") + "."
+            );
+        }
+
+        int submittedCount = 0;
+        int waitlistedCount = 0;
+        int skippedCount = 0;
+        List<BatchEnrollmentResultDto.BatchCourseOutcomeDto> outcomes = new ArrayList<>();
+
+        for (Course course : batchCourses) {
+            Optional<Enrollment> existing =
+                    enrollmentRepository.findByUserIdAndCourseId(user.getId(), course.getId());
+            if (existing.isPresent()) {
+                String status = existing.get().getStatus();
+                if ("ENROLLED".equalsIgnoreCase(status)
+                        || "PENDING_APPROVAL".equalsIgnoreCase(status)
+                        || "WAITLISTED".equalsIgnoreCase(status)) {
+                    skippedCount++;
+                    outcomes.add(new BatchEnrollmentResultDto.BatchCourseOutcomeDto(
+                            course.getId(),
+                            course.getCourseCode(),
+                            course.getTitle(),
+                            course.getCredits(),
+                            "ALREADY_ACTIVE",
+                            "Already " + status.toLowerCase().replace('_', ' ')
+                    ));
+                    continue;
+                }
+            }
+
+            try {
+                Enrollment saved = enrollStudent(email, course.getId());
+                if ("WAITLISTED".equalsIgnoreCase(saved.getStatus())) {
+                    waitlistedCount++;
+                    outcomes.add(new BatchEnrollmentResultDto.BatchCourseOutcomeDto(
+                            course.getId(),
+                            course.getCourseCode(),
+                            course.getTitle(),
+                            course.getCredits(),
+                            "WAITLISTED",
+                            "Section full — added to waitlist"
+                    ));
+                } else {
+                    submittedCount++;
+                    outcomes.add(new BatchEnrollmentResultDto.BatchCourseOutcomeDto(
+                            course.getId(),
+                            course.getCourseCode(),
+                            course.getTitle(),
+                            course.getCredits(),
+                            "PENDING_APPROVAL",
+                            "Submitted for advisor approval"
+                    ));
+                }
+            } catch (RuntimeException ex) {
+                skippedCount++;
+                outcomes.add(new BatchEnrollmentResultDto.BatchCourseOutcomeDto(
+                        course.getId(),
+                        course.getCourseCode(),
+                        course.getTitle(),
+                        course.getCredits(),
+                        "SKIPPED",
+                        ex.getMessage()
+                ));
+            }
+        }
+
+        auditLogService.log(
+                "BATCH_ENROLLMENT_SUBMITTED",
+                "Enrollment",
+                user.getEmail() + " ran batch registration for Batch " + studentBatch
+                        + " (" + submittedCount + " submitted, " + waitlistedCount + " waitlisted, "
+                        + skippedCount + " skipped)"
+        );
+
+        return new BatchEnrollmentResultDto(
+                studentBatch,
+                targetTerm != null ? targetTerm.getCode() : null,
+                targetTerm != null ? targetTerm.getName() : "All Terms",
+                batchCourses.size(),
+                submittedCount,
+                waitlistedCount,
+                skippedCount,
+                outcomes
+        );
     }
 
     @Transactional(readOnly = true)
@@ -571,7 +741,6 @@ public class EnrollmentService {
             throw new RuntimeException("Please enter a transcript verification code.");
         }
 
-        // Normalize spaces, en-dashes, em-dashes, or missing hyphens from PDF copy-paste
         String compact = rawCode.trim().toUpperCase().replaceAll("[^A-Z0-9]", "");
         String cleaned = compact.matches("^HSIS\\d{4}[A-Z0-9]{8}$")
                 ? compact.substring(0, 4) + "-" + compact.substring(4, 8) + "-" + compact.substring(8)
@@ -897,19 +1066,134 @@ public class EnrollmentService {
                 .collect(Collectors.toSet());
     }
 
-    private int getEffectiveSemesterCreditLimit(Long studentId, Long targetTermId) {
+    private boolean isPostgraduate(User user) {
+        if ("PG".equalsIgnoreCase(user.getDegreeLevel())) {
+            return true;
+        }
+        String batch = user.getBatch();
+        return batch != null && batch.trim().toUpperCase().startsWith("PG-");
+    }
+
+    private String resolvePgDepartmentPrefix(User user) {
+        if (user.getDepartmentCode() != null && !user.getDepartmentCode().isBlank()) {
+            return "PG-" + user.getDepartmentCode().trim().toUpperCase();
+        }
+        String batch = user.getBatch();
+        if (batch != null && batch.trim().toUpperCase().startsWith("PG-")) {
+            String[] parts = batch.trim().toUpperCase().split("-");
+            if (parts.length >= 2) {
+                return parts[0] + "-" + parts[1];
+            }
+        }
+        return "";
+    }
+
+    private String resolveDepartmentCode(User user) {
+        if (user.getDepartmentCode() != null && !user.getDepartmentCode().isBlank()) {
+            return user.getDepartmentCode().trim().toUpperCase();
+        }
+        String batch = user.getBatch();
+        if (batch != null && !batch.isBlank()) {
+            String[] parts = batch.trim().toUpperCase().split("-");
+            if (parts.length >= 2 && (parts[0].equals("UG") || parts[0].equals("PG"))) {
+                return parts[1];
+            }
+        }
+        return "";
+    }
+
+    private int getEffectiveSemesterCreditLimit(User user, Long targetTermId) {
+        int baseCap = isPostgraduate(user) ? 12 : MAX_SEMESTER_CREDITS;
         if (courseOverridePetitionRepository == null) {
-            return MAX_SEMESTER_CREDITS;
+            return baseCap;
         }
         return courseOverridePetitionRepository
-                .findByStudentIdAndPetitionTypeAndStatus(studentId, "CREDIT_OVERLOAD", "APPROVED")
+                .findByStudentIdAndPetitionTypeAndStatus(user.getId(), "CREDIT_OVERLOAD", "APPROVED")
                 .stream()
                 .filter(p -> targetTermId == null
                         || p.getTerm() == null
                         || targetTermId.equals(p.getTerm().getId()))
-                .map(p -> p.getRequestedMaxCredits() != null ? p.getRequestedMaxCredits() : MAX_SEMESTER_CREDITS)
+                .map(p -> p.getRequestedMaxCredits() != null ? p.getRequestedMaxCredits() : baseCap)
                 .max(Integer::compareTo)
-                .map(approved -> Math.max(MAX_SEMESTER_CREDITS, approved))
-                .orElse(MAX_SEMESTER_CREDITS);
+                .map(approved -> Math.max(baseCap, approved))
+                .orElse(baseCap);
+    }
+
+    private void assertStudentEligibleForTermCycle(User user, AcademicTerm targetTerm) {
+        if (targetTerm == null || targetTerm.isNewIntakeOpen()) {
+            return;
+        }
+        boolean isReturningStudent = enrollmentRepository.existsByUserIdAndStatusIn(
+                user.getId(),
+                Set.of("ENROLLED", "DROPPED")
+        );
+        if (!isReturningStudent) {
+            throw new RuntimeException(
+                    "Cycle 2 (Returning Students Only): " + targetTerm.getName()
+                    + " is open only to returning students who have been registered in a prior cycle. "
+                    + "New incoming student intake opens at the beginning of the academic year."
+            );
+        }
+    }
+
+    private void assertNoAcademicFaults(User user) {
+        List<Enrollment> gradedRecords = enrollmentRepository.findByUserId(user.getId()).stream()
+                .filter(e -> "ENROLLED".equalsIgnoreCase(e.getStatus()))
+                .filter(e -> e.getGrade() != null && GRADE_POINTS.containsKey(e.getGrade().toUpperCase()))
+                .toList();
+
+        if (gradedRecords.isEmpty()) {
+            return;
+        }
+
+        boolean pg = isPostgraduate(user);
+        double minGoodStandingGpa = pg ? 3.00 : 2.00;
+
+        Set<Long> passedCourseIds = gradedRecords.stream()
+                .filter(e -> {
+                    String g = e.getGrade().toUpperCase();
+                    return pg ? (!"F".equals(g) && !"D".equals(g)) : !"F".equals(g);
+                })
+                .map(e -> e.getCourse().getId())
+                .collect(Collectors.toSet());
+
+        int attemptedCredits = 0;
+        double qualityPoints = 0.0;
+        List<String> unresolvedFailedCourses = new ArrayList<>();
+
+        for (Enrollment e : gradedRecords) {
+            String grade = e.getGrade().toUpperCase();
+            int credits = e.getCourse().getCredits();
+            attemptedCredits += credits;
+            qualityPoints += GRADE_POINTS.get(grade) * credits;
+
+            boolean isFailingForLevel = pg
+                    ? ("F".equals(grade) || "D".equals(grade))
+                    : "F".equals(grade);
+            if (isFailingForLevel && !passedCourseIds.contains(e.getCourse().getId())) {
+                unresolvedFailedCourses.add(e.getCourse().getCourseCode());
+            }
+        }
+
+        double gpa = attemptedCredits > 0 ? (qualityPoints / attemptedCredits) : 0.0;
+        if (gpa < minGoodStandingGpa) {
+            throw new RuntimeException(
+                    String.format(
+                            "Academic fault: Your %s cumulative GPA (%.2f) is below the %.2f good-standing threshold. Contact your advisor or the Registrar for individual registration.",
+                            pg ? "postgraduate" : "undergraduate",
+                            gpa,
+                            minGoodStandingGpa
+                    )
+            );
+        }
+
+        if (!unresolvedFailedCourses.isEmpty()) {
+            throw new RuntimeException(
+                    "Academic fault: You have an unresolved "
+                    + (pg ? "below-C grade (D/F)" : "failing grade (F)")
+                    + " in " + String.join(", ", unresolvedFailedCourses)
+                    + ". Contact your advisor or the Registrar to arrange individual remediation."
+            );
+        }
     }
 }

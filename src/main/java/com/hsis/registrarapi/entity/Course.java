@@ -62,6 +62,15 @@ public class Course {
     @Column(name = "exam_room", length = 80)
     private String examRoom;
 
+    @Column(name = "degree_level", length = 10)
+    private String degreeLevel; // "UG" or "PG"
+
+    @Column(name = "department_code", length = 20)
+    private String departmentCode; // "SE", "CS", "CYS", "IS"
+
+    @Column(name = "target_batch", length = 40)
+    private String targetBatch;
+
     public Course() {}
 
     public Long getId() { return id; }
@@ -116,4 +125,25 @@ public class Course {
 
     public String getExamRoom() { return examRoom; }
     public void setExamRoom(String examRoom) { this.examRoom = examRoom; }
+
+    public String getDegreeLevel() { return degreeLevel; }
+    public void setDegreeLevel(String degreeLevel) {
+        this.degreeLevel = (degreeLevel != null && !degreeLevel.isBlank())
+                ? degreeLevel.trim().toUpperCase()
+                : null;
+    }
+
+    public String getDepartmentCode() { return departmentCode; }
+    public void setDepartmentCode(String departmentCode) {
+        this.departmentCode = (departmentCode != null && !departmentCode.isBlank())
+                ? departmentCode.trim().toUpperCase()
+                : null;
+    }
+
+    public String getTargetBatch() { return targetBatch; }
+    public void setTargetBatch(String targetBatch) {
+        this.targetBatch = (targetBatch != null && !targetBatch.isBlank())
+                ? targetBatch.trim().toUpperCase()
+                : null;
+    }
 }

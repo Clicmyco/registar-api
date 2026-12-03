@@ -10,5 +10,15 @@ public record AcademicTermRequest(
         String name,
         Boolean registrationOpen,
         LocalDate addDropDeadline,
-        Boolean setActive
-) {}
+        Boolean setActive,
+        Boolean newIntakeOpen
+) {
+    public AcademicTermRequest(
+            String code,
+            String name,
+            Boolean registrationOpen,
+            LocalDate addDropDeadline,
+            Boolean setActive) {
+        this(code, name, registrationOpen, addDropDeadline, setActive, true);
+    }
+}

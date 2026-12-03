@@ -21,5 +21,17 @@ public record UpdateCourseSectionRequestDto(
         LocalTime endTime,
 
         @Size(max = 100, message = "Room must be 100 characters or fewer.")
-        String room
-) {}
+        String room,
+
+        @Size(max = 40, message = "Target batch must be 40 characters or fewer.")
+        String targetBatch
+) {
+    public UpdateCourseSectionRequestDto(
+            Integer maxCapacity,
+            String meetingDays,
+            LocalTime startTime,
+            LocalTime endTime,
+            String room) {
+        this(maxCapacity, meetingDays, startTime, endTime, room, null);
+    }
+}

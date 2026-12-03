@@ -30,6 +30,7 @@ public class AcademicTermService {
             defaultTerm.setCode("2026-FALL");
             defaultTerm.setName("Fall Semester 2026");
             defaultTerm.setRegistrationOpen(true);
+            defaultTerm.setNewIntakeOpen(true);
             defaultTerm.setAddDropDeadline(LocalDate.now().plusDays(14));
             defaultTerm.setActive(true);
             termRepository.save(defaultTerm);
@@ -63,6 +64,7 @@ public class AcademicTermService {
         term.setCode(normalizedCode);
         term.setName(request.name().trim());
         term.setRegistrationOpen(request.registrationOpen() == null || request.registrationOpen());
+        term.setNewIntakeOpen(request.newIntakeOpen() == null || request.newIntakeOpen());
         term.setAddDropDeadline(request.addDropDeadline());
         term.setActive(makeActive);
 
@@ -71,7 +73,8 @@ public class AcademicTermService {
         auditLogService.log(
                 "TERM_CREATED",
                 "AcademicTerm",
-                "Created term " + saved.getCode() + " (" + saved.getName() + ")"
+                "Created term " + saved.getCode() + " (" + saved.getName()
+                        + ", NewIntakeOpen=" + saved.isNewIntakeOpen() + ")"
         );
         return saved;
     }
@@ -100,6 +103,10 @@ public class AcademicTermService {
             term.setRegistrationOpen(request.registrationOpen());
         }
 
+        if (request.newIntakeOpen() != null) {
+            term.setNewIntakeOpen(request.newIntakeOpen());
+        }
+
         if (Boolean.TRUE.equals(request.clearAddDropDeadline())) {
             term.setAddDropDeadline(null);
         } else if (request.addDropDeadline() != null) {
@@ -113,6 +120,7 @@ public class AcademicTermService {
                 "AcademicTerm",
                 "Updated " + saved.getCode() + " (" + saved.getName() + ") [Active=" + saved.isActive()
                         + ", RegistrationOpen=" + saved.isRegistrationOpen()
+                        + ", NewIntakeOpen=" + saved.isNewIntakeOpen()
                         + ", AddDropDeadline=" + (saved.getAddDropDeadline() != null ? saved.getAddDropDeadline() : "NONE")
                         + "]"
         );

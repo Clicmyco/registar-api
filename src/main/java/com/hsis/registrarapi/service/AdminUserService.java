@@ -111,18 +111,75 @@ public class AdminUserService {
         return toDto(saved);
     }
 
-    private AdminUserResponseDto toDto(User user) {
-        List<String> roleNames = user.getRoles().stream()
-                .map(Role::getName)
-                .sorted()
-                .toList();
+    @Transactional
+ public AdminUserResponseDto updateUserBatch(Long userId, String rawBatch, String actingStaffEmail) {
+     User user = userRepository.findById(userId)
+             .orElseThrow(() -> new RuntimeException("User not found with ID: " + userId));
 
-        return new AdminUserResponseDto(
-                user.getId(),
-                user.getFullName(),
-                user.getEmail(),
-                user.isActive(),
-                roleNames
-        );
-    }
+     user.setBatch(rawBatch);
+     User saved = userRepository.save(user);
+
+     String batchLabel = saved.getBatch() != null ? saved.getBatch() : "UNASSIGNED";
+     auditLogService.log(
+             "USER_BATCH_UPDATED",
+             "User",
+             "Updated cohort batch for " + saved.getEmail() + " to " + batchLabel + " by " + actingStaffEmail
+     );
+
+     return toDto(saved);
+ }
+ @Transactional
+ public AdminUserResponseDto updateUserDepartment(
+         Long userId,
+         String degreeLevel,
+         String departmentCode,
+         String actingStaffEmail) {
+     User user = userRepository.findById(userId)
+             .orElseThrow(() -> new RuntimeException("User not found with ID: " + userId));
+
+     user.setDegreeLevel(degreeLevel);
+     user.setDepartmentCode(departmentCode);
+     User saved = userRepository.save(user);
+
+     String deptLabel = saved.getDepartmentCode() != null
+             ? ((saved.getDegreeLevel() != null ? saved.getDegreeLevel() + "-" : "") + saved.getDepartmentCode())
+             : "UNASSIGNED";
+     auditLogService.log(
+             "USER_DEPARTMENT_UPDATED",
+             "User",
+             "Updated department for " + saved.getEmail() + " to " + deptLabel + " by " + actingStaffEmail
+     );
+
+     return toDto(saved);
+ }
+
+ private AdminUserResponseDto toDto(User user) {
+     List<String> roleNames = user.getRoles().stream()
+             .map(Role::getName)
+             .sorted()
+             .toList();
+
+     String level = user.getDegreeLevel();
+     String dept = user.getDepartmentCode();
+     if ((dept == null || dept.isBlank()) && user.getBatch() != null) {
+         String[] parts = user.getBatch().trim().toUpperCase().split("-");
+         if (parts.length >= 2 && (parts[0].equals("UG") || parts[0].equals("PG"))) {
+             if (level == null || level.isBlank()) level = parts[0];
+             dept = parts[1];
+         }
+     }
+
+     return new AdminUserResponseDto(
+             user.getId(),
+             user.getFullName(),
+             user.getEmail(),
+             user.isActive(),
+             roleNames,
+             user.getBatch(),
+             level,
+             dept
+     );
+ }
+
+    
 }

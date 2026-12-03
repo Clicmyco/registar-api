@@ -1,6 +1,7 @@
 package com.hsis.registrarapi.entity;
-import java.time.LocalDateTime;
+
 import jakarta.persistence.*;
+import java.time.LocalDateTime;
 import java.util.HashSet;
 import java.util.Set;
 
@@ -11,7 +12,7 @@ public class User {
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
-     
+
     @Column(name = "first_name")
     private String firstName;
 
@@ -36,29 +37,33 @@ public class User {
     @Column(name = "reset_code_expiry")
     private LocalDateTime resetCodeExpiry;
 
+    @Column(name = "degree_level", length = 10)
+    private String degreeLevel; // "UG" or "PG"
 
-    // --- NEW: The Many-to-Many Bridge ---
+    @Column(name = "department_code", length = 20)
+    private String departmentCode; // UG: "SE", "CS" | PG: "CYS", "IS", "CS"
+
+    @Column(name = "batch", length = 40)
+    private String batch; // e.g., "UG-SE-2026-A", "PG-CYS-2026-A"
+
     @ManyToMany(fetch = FetchType.EAGER)
     @JoinTable(
-        name = "user_roles", // The name of the new bridge table
-        joinColumns = @JoinColumn(name = "user_id"), // The column for the User
-        inverseJoinColumns = @JoinColumn(name = "role_id") // The column for the Role
+        name = "user_roles",
+        joinColumns = @JoinColumn(name = "user_id"),
+        inverseJoinColumns = @JoinColumn(name = "role_id")
     )
     private Set<Role> roles = new HashSet<>();
 
-    public User() {
-    }
+    public User() {}
 
-    // --- Getters and Setters ---
     public Long getId() { return id; }
     public void setId(Long id) { this.id = id; }
-    
+
     public String getResetCode() { return resetCode; }
     public void setResetCode(String resetCode) { this.resetCode = resetCode; }
 
     public LocalDateTime getResetCodeExpiry() { return resetCodeExpiry; }
     public void setResetCodeExpiry(LocalDateTime resetCodeExpiry) { this.resetCodeExpiry = resetCodeExpiry; }
-
 
     public String getEmail() { return email; }
     public void setEmail(String email) { this.email = email; }
@@ -69,7 +74,6 @@ public class User {
     public boolean isActive() { return isActive; }
     public void setActive(boolean active) { isActive = active; }
 
-    // NEW: Getters and Setters for Roles
     public Set<Role> getRoles() { return roles; }
     public void setRoles(Set<Role> roles) { this.roles = roles; }
 
@@ -82,7 +86,25 @@ public class User {
     public String getLastName() { return lastName; }
     public void setLastName(String lastName) { this.lastName = lastName; }
 
-    // Joins First, Middle (if present), and Last name without double spaces
+    public String getDegreeLevel() { return degreeLevel; }
+    public void setDegreeLevel(String degreeLevel) {
+        this.degreeLevel = (degreeLevel != null && !degreeLevel.isBlank())
+                ? degreeLevel.trim().toUpperCase()
+                : null;
+    }
+
+    public String getDepartmentCode() { return departmentCode; }
+    public void setDepartmentCode(String departmentCode) {
+        this.departmentCode = (departmentCode != null && !departmentCode.isBlank())
+                ? departmentCode.trim().toUpperCase()
+                : null;
+    }
+
+    public String getBatch() { return batch; }
+    public void setBatch(String batch) {
+        this.batch = (batch != null && !batch.isBlank()) ? batch.trim().toUpperCase() : null;
+    }
+
     public String getFullName() {
         StringBuilder sb = new StringBuilder();
         if (firstName != null && !firstName.isBlank()) sb.append(firstName.trim());

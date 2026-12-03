@@ -20,6 +20,9 @@ public class AcademicTerm {
     @Column(name = "registration_open", nullable = false)
     private boolean registrationOpen = true;
 
+    @Column(name = "new_intake_open", nullable = false, columnDefinition = "boolean default true")
+    private boolean newIntakeOpen = true;
+
     @Column(name = "add_drop_deadline")
     private LocalDate addDropDeadline;
 
@@ -39,6 +42,9 @@ public class AcademicTerm {
 
     public boolean isRegistrationOpen() { return registrationOpen; }
     public void setRegistrationOpen(boolean registrationOpen) { this.registrationOpen = registrationOpen; }
+
+    public boolean isNewIntakeOpen() { return newIntakeOpen; }
+    public void setNewIntakeOpen(boolean newIntakeOpen) { this.newIntakeOpen = newIntakeOpen; }
 
     public LocalDate getAddDropDeadline() { return addDropDeadline; }
     public void setAddDropDeadline(LocalDate addDropDeadline) { this.addDropDeadline = addDropDeadline; }
