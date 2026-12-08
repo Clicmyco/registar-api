@@ -41,6 +41,12 @@ services:
       APP_SEED_ADMIN_EMAIL: ${APP_SEED_ADMIN_EMAIL:-admin@university.edu}
       APP_SEED_ADMIN_PASSWORD: ${APP_SEED_ADMIN_PASSWORD:-Admin123!}
       APP_SEED_DEMO_USERS: ${APP_SEED_DEMO_USERS:-true}
+      CHAPA_BASE_URL: ${CHAPA_BASE_URL:-https://api.chapa.global/v2}
+      CHAPA_SECRET_KEY: ${CHAPA_SECRET_KEY}
+      CHAPA_RETURN_URL: ${CHAPA_RETURN_URL:-http://localhost:3005}
+      CHAPA_CALLBACK_URL: ${CHAPA_CALLBACK_URL:-https://httpbin.org/post}
+      CHAPA_MOCK_ENABLED: ${CHAPA_MOCK_ENABLED:-false}
+      JAVA_TOOL_OPTIONS: -Djava.net.preferIPv4Stack=true
     ports:
       - "8081:8081"
 

@@ -62,6 +62,7 @@ public class SecurityConfig {
             )
             .authorizeHttpRequests(auth -> {
                 auth.requestMatchers("/api/auth/**", "/api/public/**", "/error").permitAll();
+                auth.requestMatchers("/api/tuition/chapa/webhook").permitAll();
                 if (swaggerEnabled) {
                     auth.requestMatchers(
                         "/v3/api-docs/**",

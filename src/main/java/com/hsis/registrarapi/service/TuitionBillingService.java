@@ -44,7 +44,7 @@ public class TuitionBillingService {
             "TUITION", "TERM_FEE", "LAB_FEE", "DROP_CREDIT", "WAIVER", "ADJUSTMENT"
     );
     private static final Set<String> VALID_PAYMENT_METHODS = Set.of(
-            "BANK_TRANSFER", "CARD", "CASH", "SCHOLARSHIP", "MOBILE_MONEY"
+            "BANK_TRANSFER", "CARD", "CASH", "SCHOLARSHIP", "MOBILE_MONEY","CHAPA"
     );
     private static final SecureRandom SECURE_RANDOM = new SecureRandom();
 
@@ -304,6 +304,72 @@ public class TuitionBillingService {
         syncAutoFinancialHold(student, false, "Payment receipt " + receiptNumber + " recorded");
         return getStudentStatement(student.getId());
     }
+
+     @Transactional
+public StudentTuitionStatementDto recordChapaVerifiedPayment(
+        Long studentId,
+        String txRef,
+        String chapaReference,
+        String channel,
+        BigDecimal verifiedAmount,
+        Long termId) {
+    User student = userRepository.findById(studentId)
+            .orElseThrow(() -> new RuntimeException("Student not found with ID: " + studentId));
+
+    // Idempotency guard: if txRef was already recorded, return current statement without double-crediting
+    boolean alreadyRecorded = paymentRepository.findByStudentIdOrderByPaidAtDesc(studentId).stream()
+            .anyMatch(p -> p.getReferenceNumber() != null
+                    && p.getReferenceNumber().equalsIgnoreCase(txRef.trim()));
+    if (alreadyRecorded) {
+        return getStudentStatement(studentId);
+    }
+
+    AcademicTerm term = termId != null
+            ? academicTermRepository.findById(termId).orElse(null)
+            : academicTermRepository.findByActiveTrue().orElse(null);
+
+    BigDecimal cleanAmount = verifiedAmount.setScale(2, RoundingMode.HALF_UP);
+    String receiptNumber = generateUniqueReceiptNumber();
+
+    StringBuilder noteBuilder = new StringBuilder("Chapa Online Payment");
+    if (channel != null && !channel.isBlank()) {
+        noteBuilder.append(" via ").append(channel.trim());
+    }
+    if (chapaReference != null && !chapaReference.isBlank()) {
+        noteBuilder.append(" (Chapa Ref: ").append(chapaReference.trim()).append(")");
+    }
+
+    TuitionPayment payment = new TuitionPayment();
+    payment.setReceiptNumber(receiptNumber);
+    payment.setStudent(student);
+    payment.setTerm(term);
+    payment.setAmount(cleanAmount);
+    payment.setPaymentMethod("CHAPA");
+    payment.setReferenceNumber(txRef.trim());
+    payment.setNote(noteBuilder.toString());
+    payment.setRecordedByEmail("CHAPA_GATEWAY");
+    payment.setPaidAt(LocalDateTime.now());
+    paymentRepository.save(payment);
+
+    auditLogService.log(
+            "CHAPA_PAYMENT_VERIFIED",
+            "TuitionPayment",
+            "Verified Chapa payment " + txRef + " -> Receipt " + receiptNumber
+                    + " (" + cleanAmount + " ETB) for " + student.getEmail()
+    );
+
+    notificationService.createNotification(
+            student,
+            "Chapa Payment Confirmed: " + receiptNumber,
+            "Your Chapa payment of " + cleanAmount.toPlainString()
+                    + " ETB has been verified and credited to your account.",
+            "TUITION_UPDATE"
+    );
+
+    syncAutoFinancialHold(student, false, "Chapa payment " + receiptNumber + " verified");
+    return getStudentStatement(student.getId());
+}
+
 
     @Transactional
     public StudentTuitionStatementDto syncFinancialHoldForStudent(Long studentId, String staffEmail) {
