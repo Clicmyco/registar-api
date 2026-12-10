@@ -4,13 +4,19 @@ import com.hsis.registrarapi.entity.Role;
 import com.hsis.registrarapi.entity.User;
 import com.hsis.registrarapi.repository.RoleRepository;
 import com.hsis.registrarapi.repository.UserRepository;
+
+import jakarta.mail.internet.MimeMessage;
+import jakarta.mail.Session;
+
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.MediaType;
+import org.springframework.mail.javamail.JavaMailSender;
 import org.springframework.security.test.context.support.WithMockUser;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.transaction.annotation.Transactional;
@@ -18,6 +24,7 @@ import org.springframework.web.context.WebApplicationContext;
 
 import java.util.Set;
 
+import static org.mockito.Mockito.when;
 import static org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers.springSecurity;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
@@ -26,6 +33,9 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @ActiveProfiles("test")
 @Transactional
 class TranscriptDispatchMockMvcTest {
+    @MockitoBean
+     private JavaMailSender mailSender;
+
 
     @Autowired
     private WebApplicationContext context;
@@ -150,4 +160,11 @@ class TranscriptDispatchMockMvcTest {
                         .content(payload))
                 .andExpect(status().isForbidden());
     }
+
+    @BeforeEach
+void stubMailSender() {
+    // without this, createMimeMessage() returns null on a mock
+    when(mailSender.createMimeMessage())
+            .thenAnswer(invocation -> new MimeMessage((Session) null));
+}
 }

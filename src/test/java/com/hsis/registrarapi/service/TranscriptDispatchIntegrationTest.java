@@ -16,14 +16,22 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.mail.javamail.JavaMailSender;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.nio.charset.StandardCharsets;
 import java.time.LocalDate;
 import java.util.Set;
 
+
 import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.Mockito.when;
+
+import jakarta.mail.Session;
+import jakarta.mail.internet.MimeMessage;
+
 
 @SpringBootTest
 @ActiveProfiles("test")
@@ -51,6 +59,11 @@ class TranscriptDispatchIntegrationTest {
     private Role studentRole;
     private AcademicTerm activeTerm;
 
+
+      @MockitoBean
+      private JavaMailSender mailSender;
+
+
     @BeforeEach
     void setUp() {
         studentRole = roleRepository.findAll().stream()
@@ -70,6 +83,12 @@ class TranscriptDispatchIntegrationTest {
         activeTerm.setActive(true);
         activeTerm = academicTermRepository.save(activeTerm);
     }
+    @BeforeEach
+void stubMailSender() {
+    // without this, createMimeMessage() returns null on a mock
+    when(mailSender.createMimeMessage())
+            .thenAnswer(invocation -> new MimeMessage((Session) null));
+}
 
     private User createGradedStudent(String email, String firstName, String lastName) {
         User student = new User();
